@@ -537,7 +537,10 @@ async function loadAudits(force = false) {
   state.auditsLoading = true;
   try {
     const data = await api('/api/audits?limit=40');
-    state.audits = data.audits || [];
+    if (!data || typeof data !== 'object' || !Array.isArray(data.audits)) {
+      throw new Error('The local audit server is not available.');
+    }
+    state.audits = data.audits;
     state.auditsError = null;
   } catch (error) {
     state.auditsError = error.message;
@@ -551,7 +554,9 @@ async function loadSettings(force = false) {
   if (state.settings && !force) return;
   try {
     const data = await api('/api/settings/agent');
-    state.settings = data.config;
+    state.settings = data && typeof data === 'object' && data.config
+      ? data.config
+      : { mode: 'local', configured: false };
   } catch { state.settings = state.settings || { mode: 'local', configured: false }; }
 }
 
