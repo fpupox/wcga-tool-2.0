@@ -15,7 +15,9 @@ It creates:
 
 ## Apply the migration
 
-1. Restore the paused Supabase project in the Supabase dashboard.
+Applied to project `ncjfggoctsudysutnjhe` on 2026-12-17. For a fresh project:
+
+1. Restore or create the Supabase project in the Supabase dashboard.
 2. Apply the SQL from `supabase/migrations/20261217000000_wcga_cloud_schema.sql`
    using the Supabase SQL editor, `supabase db push`, or the Supabase MCP migration tool.
 3. Copy `.env.example` to `.env` (or configure environment variables in Vercel and in the worker host).

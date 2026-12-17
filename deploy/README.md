@@ -57,6 +57,23 @@ sudo journalctl -u caddy -f
 
 When Oracle frees Ampere capacity, create a `VM.Standard.A1.Flex` instance with the same Ubuntu image and public key, then run `deploy/oracle-bootstrap.sh` with `DOMAIN=<new-ip-with-dashes>.sslip.io`. The app and data directory can be copied or restored separately.
 
-## Supabase status
+## Supabase
 
-The Supabase migration in `supabase/migrations/20261217000000_wcga_cloud_schema.sql` still needs to be applied to project `ncjfggoctsudysutnjhe`, and `scripts/create-superuser.mjs` needs the project's service-role key. The current Oracle deployment uses the existing SQLite data layer and local mock auth until that step is completed.
+Project: `https://ncjfggoctsudysutnjhe.supabase.co`
+
+Completed:
+
+- Migration `supabase/migrations/20261217000000_wcga_cloud_schema.sql` applied (profiles, audits, pages, findings, nodes, manual checks, proposals, settings, audit events, RLS, `claim_next_audit`, and private Storage buckets).
+- Admin account `fpupodesign@gmail.com` created with `profiles.role = 'admin'` via `scripts/create-superuser.mjs`.
+- Frontend real email sign-in/sign-up wired to Supabase Auth (`public/config.js` holds the public URL + publishable key; `public/app.js` handles sessions and refresh).
+- Oracle API verifies Supabase access tokens, enforces `WCGA_REQUIRE_AUTH=1`, scopes normal users to their own audits/proposals, and gives admins cross-user access.
+- `src/cloud-sync.js` mirrors completed audit data (audits, pages, findings, nodes, manual checks, proposals, events) into Supabase Postgres and uploads evidence/source artifacts to the private `evidence` and `sources` Storage buckets. The Oracle SQLite database remains the low-latency working store on the VM; Supabase Postgres/Storage is the cloud system of record for auth, backups, and direct RLS-scoped access.
+- Signup email confirmation is disabled in Supabase Auth so new accounts can sign in immediately.
+
+Server-only environment (kept in `/opt/wcga/wcga.env`, never in Git or the frontend):
+
+```env
+WCGA_REQUIRE_AUTH=1
+SUPABASE_URL=https://ncjfggoctsudysutnjhe.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
+```
