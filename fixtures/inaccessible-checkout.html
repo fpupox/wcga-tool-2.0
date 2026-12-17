@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WCGA fixture — inaccessible checkout</title>
+  <style>
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; color: #222; background: #fff; }
+    header { padding: 20px 28px; border-bottom: 1px solid #ddd; }
+    nav a { margin-right: 18px; color: #1a47ff; }
+    main { padding: 30px 28px; }
+    .muted { color: #aaa; }
+    .wide { width: 920px; }
+    .icon-button { width: 16px; height: 16px; padding: 0; border: 1px solid #888; background: #fff; }
+    .card { border: 1px solid #ddd; padding: 18px; margin: 18px 0; }
+    *:focus { outline: none; }
+    .faint { color: #b7b7b7; background: #fff; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Primary">
+      <a href="#overview">Overview</a>
+      <a href="#plans">Plans</a>
+      <a href="#help">Help</a>
+    </nav>
+  </header>
+  <main id="main">
+    <h1>Checkout</h1>
+    <p class="muted">Low-contrast supporting text that is hard to read on a bright screen.</p>
+    <p>Review your order before continuing. <a href="#details">Read more</a></p>
+    <div class="wide card">
+      <img src="order-summary.svg" width="240" height="120">
+      <h3>Delivery details</h3>
+      <p>We will send a confirmation email after purchase.</p>
+      <input type="email" name="email" placeholder="Email address" id="email">
+      <p><button class="icon-button" type="button">×</button> <span class="tiny">Remove item</span></p>
+    </div>
+    <div class="card">
+      <img src="avatar.svg" alt="image" width="40" height="40">
+      <p class="faint">A faint paragraph used to test contrast detection.</p>
+      <label for="promo">Promo code</label>
+      <input id="promo" name="promo" type="text">
+      <button type="submit">Apply</button>
+    </div>
+    <div aria-hidden="true">
+      <button type="button">Hidden but focusable</button>
+    </div>
+    <p><button type="button" style="font-size:10px;padding:1px 3px">i</button> More information</p>
+  </main>
+  <footer style="padding:20px 28px;border-top:1px solid #ddd">
+    <p class="tiny">This is a deliberately inaccessible fixture. It exists only for local testing.</p>
+  </footer>
+</body>
+</html>
