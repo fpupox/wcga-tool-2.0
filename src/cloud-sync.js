@@ -308,10 +308,48 @@ export function scheduleAuditSync(auditId) {
   }, 600);
 }
 
-export async function deleteAuditFromCloud(auditId) {
+async function collectStorageFiles(bucket, prefix) {
+  const rows = await rest(`/storage/v1/object/list/${bucket}`, {
+    method: 'POST',
+    body: { prefix, limit: 1000, offset: 0, sortBy: { column: 'name', order: 'asc' } },
+  });
+  const files = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const full = prefix ? `${prefix}/${row.name}` : row.name;
+    if (row.id === null && row.metadata === null) {
+      files.push(...await collectStorageFiles(bucket, full));
+    } else {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+async function deleteStoragePrefix(bucket, prefix) {
+  const files = await collectStorageFiles(bucket, prefix);
+  for (let i = 0; i < files.length; i += 100) {
+    await rest(`/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      body: { prefixes: files.slice(i, i + 100) },
+      prefer: 'return=minimal',
+    });
+  }
+}
+
+export async function deleteAuditFromCloud(auditId, ownerId = null) {
   if (!ENABLED || !auditId) return;
   try {
     await rest(`/rest/v1/audits?id=eq.${encodeURIComponent(auditId)}`, { method: 'DELETE', prefer: 'return=minimal' });
+    const owner = ownerId || (await getAdminUserId());
+    if (owner) {
+      for (const bucket of [EVIDENCE_BUCKET, SOURCES_BUCKET]) {
+        try {
+          await deleteStoragePrefix(bucket, `${owner}/${auditId}`);
+        } catch (error) {
+          warn(`storage cleanup ${auditId}/${bucket}: ${error.message}`);
+        }
+      }
+    }
     const prefixes = [...uploadedObjects].filter((key) => key.includes(`/${auditId}/`));
     for (const key of prefixes) uploadedObjects.delete(key);
   } catch (error) {

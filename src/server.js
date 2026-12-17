@@ -282,8 +282,8 @@ async function handleApi(req, res, url, pathname) {
       deleteAuditRecord(child.id);
       try { fs.rmSync(path.join(AUDIT_DATA_DIR, child.id), { recursive: true, force: true }); } catch { /* ignore */ }
     }
-    deleteAuditFromCloud(audit.id).catch(() => {});
-    for (const child of verificationScans) deleteAuditFromCloud(child.id).catch(() => {});
+    deleteAuditFromCloud(audit.id, audit.user_id || null).catch(() => {});
+    for (const child of verificationScans) deleteAuditFromCloud(child.id, child.user_id || audit.user_id || null).catch(() => {});
     sendJson(res, 200, { deleted: true, verificationScansDeleted: verificationScans.length });
     return;
   }
