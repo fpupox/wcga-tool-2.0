@@ -6,7 +6,15 @@
   "outputDirectory": "public",
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/api/:path*",
+      "destination": "https://150-136-123-209.sslip.io/api/:path*"
+    },
+    {
+      "source": "/evidence/:path*",
+      "destination": "https://150-136-123-209.sslip.io/evidence/:path*"
+    },
+    {
+      "source": "/((?!api/|evidence/).*)",
       "destination": "/index.html"
     }
   ]
