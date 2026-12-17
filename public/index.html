@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="WCGA Tool — a local-first ADA and WCAG accessibility audit workbench with evidence, solutions, and an approval-gated fix agent.">
+  <title>WCGA Tool 2.0 — Accessibility audit workbench</title>
+  <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/geist-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=2.0.0">
+  <link rel="stylesheet" href="/agent-ui/agent-ui.css?v=2.0.0">
+  <link rel="icon" href="/daxatech-logo.svg" type="image/svg+xml">
+</head>
+<body class="landing-mode">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient-grid"></div>
+    <div class="ambient-glow"></div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Application navigation">
+      <a class="brand" href="#/workspace">
+        <span class="brand-mark daxatech-mark" aria-hidden="true">
+          <img src="/daxatech-logo.svg" alt="">
+        </span>
+        <span class="brand-text"><strong>WCGA</strong><span>audit workbench</span></span>
+      </a>
+      <button class="icon-button sidebar-close" type="button" aria-label="Close navigation" data-action="close-menu">
+        <span data-icon="close"></span>
+      </button>
+
+      <a class="primary-action" href="#/new" data-action="new-audit">
+        <span class="plus" aria-hidden="true">+</span>
+        New audit
+      </a>
+
+      <nav class="side-nav" aria-label="Primary">
+        <a href="#/workspace/projects" data-nav="projects" data-workspace-section="workspace-projects"><span data-icon="list"></span>Projects</a>
+        <a href="#/workspace/tools" data-nav="tools" data-workspace-section="workspace-tools"><span data-icon="tools"></span>Tools</a>
+        <a href="#/workspace/agent" data-nav="agent" data-workspace-section="workspace-agent"><span data-icon="robot"></span>Agent</a>
+      </nav>
+
+      <div class="sidebar-session">
+        <button type="button" data-action="logout">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="topbar">
+        <button class="icon-button menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar" data-action="toggle-menu">
+          <span data-icon="menu"></span>
+        </button>
+        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+        <div class="topbar-actions">
+          <button class="profile-trigger" type="button" data-action="open-profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded="false" title="Profile">
+            <span class="profile-trigger-avatar" data-profile-avatar aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main" tabindex="-1">
+        <div class="boot">
+          <div class="boot-mark" aria-hidden="true"></div>
+          <p>Loading the workbench…</p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="overlay-root"></div>
+  <div id="toast-root" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/agent-ui/agent-ui.js?v=2.0.0" type="module"></script>
+  <script src="/app.js?v=2.0.0" type="module"></script>
+</body>
+</html>

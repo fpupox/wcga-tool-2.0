@@ -1,0 +1,29 @@
+{
+  "name": "wcga-tool-2.0",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first ADA / WCAG accessibility audit workbench with evidence, solutions, and an approval-gated fix agent.",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "fixtures": "node scripts/make-fixtures.js",
+    "test": "node --test",
+    "ada:import": "node scripts/import-ada-standards.mjs",
+    "build:agent-ui": "vite build --config agent-ui/vite.config.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@assistant-ui/react": "^0.15.38",
+    "axe-core": "4.14.1",
+    "playwright-core": "1.65.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  }
+}
