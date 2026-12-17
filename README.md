@@ -97,6 +97,13 @@ Open **http://127.0.0.1:4747**. The public landing page explains the workbench; 
 **Create account** provides the matching two-step sign-up flow. This is a local mockup: no email
 is sent, phone access is intentionally deferred, and the profile is not an authentication boundary.
 
+### Vercel preview
+
+`vercel.json` builds the frontend into `public/` with `npm run build:agent-ui`; Vercel should use
+the `web` branch for production. Vercel serves the static landing, sign-in, and UI shell only.
+The full audit backend (Node server, SQLite, Playwright, source patching) must run locally with
+`npm start`.
+
 For development with automatic server restarts:
 
 ```powershell
