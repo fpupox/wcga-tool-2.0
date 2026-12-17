@@ -20,6 +20,17 @@ It creates:
    using the Supabase SQL editor, `supabase db push`, or the Supabase MCP migration tool.
 3. Copy `.env.example` to `.env` (or configure environment variables in Vercel and in the worker host).
 4. Use the **publishable/anon key** for the frontend and keep the **service-role key** only in the worker/API environment.
+5. Create the admin account after the migration is applied:
+
+```powershell
+$env:SUPABASE_URL='https://ncjfggoctsudysutnjhe.supabase.co'
+$env:SUPABASE_SERVICE_ROLE_KEY='<service-role-key>'
+$env:WCGA_ADMIN_EMAIL='fpupodesign@gmail.com'
+$env:WCGA_ADMIN_PASSWORD='<chosen-password>'
+node scripts/create-superuser.mjs
+```
+
+`profiles.role = 'admin'` grants the account admin RLS access across workspaces.
 
 ## Required cloud services
 

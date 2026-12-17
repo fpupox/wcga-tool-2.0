@@ -12,6 +12,7 @@ create table if not exists public.profiles (
   email text,
   phone text,
   avatar text,
+  role text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -38,6 +39,21 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+grant execute on function public.is_admin() to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Audits
@@ -239,39 +255,39 @@ alter table public.audit_events enable row level security;
 
 drop policy if exists profiles_self_select on public.profiles;
 create policy profiles_self_select on public.profiles
-  for select to authenticated using (id = auth.uid());
+  for select to authenticated using (id = auth.uid() or public.is_admin());
 
 drop policy if exists profiles_self_update on public.profiles;
 create policy profiles_self_update on public.profiles
-  for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+  for update to authenticated using (id = auth.uid() or public.is_admin()) with check (id = auth.uid() or public.is_admin());
 
 drop policy if exists audits_owner_all on public.audits;
 create policy audits_owner_all on public.audits
   for all to authenticated
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+  using (user_id = auth.uid() or public.is_admin())
+  with check (user_id = auth.uid() or public.is_admin());
 
 drop policy if exists pages_owner_all on public.pages;
 create policy pages_owner_all on public.pages
   for all to authenticated
-  using (exists (select 1 from public.audits a where a.id = pages.audit_id and a.user_id = auth.uid()))
-  with check (exists (select 1 from public.audits a where a.id = pages.audit_id and a.user_id = auth.uid()));
+  using (public.is_admin() or exists (select 1 from public.audits a where a.id = pages.audit_id and a.user_id = auth.uid()))
+  with check (public.is_admin() or exists (select 1 from public.audits a where a.id = pages.audit_id and a.user_id = auth.uid()));
 
 drop policy if exists findings_owner_all on public.findings;
 create policy findings_owner_all on public.findings
   for all to authenticated
-  using (exists (select 1 from public.audits a where a.id = findings.audit_id and a.user_id = auth.uid()))
-  with check (exists (select 1 from public.audits a where a.id = findings.audit_id and a.user_id = auth.uid()));
+  using (public.is_admin() or exists (select 1 from public.audits a where a.id = findings.audit_id and a.user_id = auth.uid()))
+  with check (public.is_admin() or exists (select 1 from public.audits a where a.id = findings.audit_id and a.user_id = auth.uid()));
 
 drop policy if exists nodes_owner_all on public.nodes;
 create policy nodes_owner_all on public.nodes
   for all to authenticated
-  using (exists (
+  using (public.is_admin() or exists (
     select 1 from public.findings f
     join public.audits a on a.id = f.audit_id
     where f.id = nodes.finding_id and a.user_id = auth.uid()
   ))
-  with check (exists (
+  with check (public.is_admin() or exists (
     select 1 from public.findings f
     join public.audits a on a.id = f.audit_id
     where f.id = nodes.finding_id and a.user_id = auth.uid()
@@ -280,26 +296,26 @@ create policy nodes_owner_all on public.nodes
 drop policy if exists manual_checks_owner_all on public.manual_checks;
 create policy manual_checks_owner_all on public.manual_checks
   for all to authenticated
-  using (exists (select 1 from public.audits a where a.id = manual_checks.audit_id and a.user_id = auth.uid()))
-  with check (exists (select 1 from public.audits a where a.id = manual_checks.audit_id and a.user_id = auth.uid()));
+  using (public.is_admin() or exists (select 1 from public.audits a where a.id = manual_checks.audit_id and a.user_id = auth.uid()))
+  with check (public.is_admin() or exists (select 1 from public.audits a where a.id = manual_checks.audit_id and a.user_id = auth.uid()));
 
 drop policy if exists proposals_owner_all on public.proposals;
 create policy proposals_owner_all on public.proposals
   for all to authenticated
-  using (exists (select 1 from public.audits a where a.id = proposals.audit_id and a.user_id = auth.uid()))
-  with check (exists (select 1 from public.audits a where a.id = proposals.audit_id and a.user_id = auth.uid()));
+  using (public.is_admin() or exists (select 1 from public.audits a where a.id = proposals.audit_id and a.user_id = auth.uid()))
+  with check (public.is_admin() or exists (select 1 from public.audits a where a.id = proposals.audit_id and a.user_id = auth.uid()));
 
 drop policy if exists settings_owner_all on public.settings;
 create policy settings_owner_all on public.settings
   for all to authenticated
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+  using (user_id = auth.uid() or public.is_admin())
+  with check (user_id = auth.uid() or public.is_admin());
 
 drop policy if exists audit_events_owner_all on public.audit_events;
 create policy audit_events_owner_all on public.audit_events
   for all to authenticated
-  using (exists (select 1 from public.audits a where a.id = audit_events.audit_id and a.user_id = auth.uid()))
-  with check (exists (select 1 from public.audits a where a.id = audit_events.audit_id and a.user_id = auth.uid()));
+  using (public.is_admin() or exists (select 1 from public.audits a where a.id = audit_events.audit_id and a.user_id = auth.uid()))
+  with check (public.is_admin() or exists (select 1 from public.audits a where a.id = audit_events.audit_id and a.user_id = auth.uid()));
 
 -- ---------------------------------------------------------------------------
 -- Storage buckets and user-scoped object policies
