@@ -45,10 +45,8 @@ const TOOL_IDS = [
 ];
 
 function sanitizeToolIds(value) {
-  const selected = Array.isArray(value)
-    ? [...new Set(value.map(String).filter((id) => TOOL_IDS.includes(id)))]
-    : [];
-  return selected.length ? selected : [...TOOL_IDS];
+  if (!Array.isArray(value)) return [...TOOL_IDS];
+  return [...new Set(value.map(String).filter((id) => TOOL_IDS.includes(id)))];
 }
 
 function sanitizeAvatar(value) {

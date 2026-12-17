@@ -233,8 +233,9 @@ function currentToolSelection() {
   if (!state.toolsSelection) {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(TOOL_SELECTION_KEY) || 'null'); } catch { saved = null; }
-    const valid = Array.isArray(saved) ? saved.filter((id) => ALL_TOOL_IDS.includes(id)) : [];
-    state.toolsSelection = new Set(valid.length ? valid : ALL_TOOL_IDS);
+    state.toolsSelection = Array.isArray(saved)
+      ? new Set(saved.filter((id) => ALL_TOOL_IDS.includes(id)))
+      : new Set(ALL_TOOL_IDS);
   }
   return state.toolsSelection;
 }
@@ -250,7 +251,10 @@ function updateToolSettingsUi() {
   const summaryCount = document.getElementById('audit-tools-summary-count');
   if (summaryCount) summaryCount.textContent = selection.size === ALL_TOOL_IDS.length ? `All ${ALL_TOOL_IDS.length} tools` : `${selection.size} of ${ALL_TOOL_IDS.length} tools`;
   const selectAll = document.querySelector('[data-action="tools-select-all"]');
-  if (selectAll) selectAll.disabled = selection.size === ALL_TOOL_IDS.length;
+  if (selectAll) {
+    selectAll.disabled = false;
+    selectAll.textContent = selection.size === ALL_TOOL_IDS.length ? 'Unselect all' : 'Select all';
+  }
   document.querySelectorAll('[data-tool-setting]').forEach((input) => {
     input.checked = selection.has(input.dataset.toolSetting);
     input.closest('.tool-setting')?.classList.toggle('selected', input.checked);
@@ -264,8 +268,8 @@ function updateToolSettingsUi() {
 
 function auditToolSelection(detail) {
   const stored = detail?.audit?.options?.tools;
-  const valid = Array.isArray(stored) ? stored.filter((id) => TOOL_LABEL[id]) : [];
-  return new Set(valid.length ? valid : ALL_TOOL_IDS);
+  const valid = Array.isArray(stored) ? stored.filter((id) => TOOL_LABEL[id]) : null;
+  return new Set(valid || ALL_TOOL_IDS);
 }
 
 function toolFindings(detail, tool) {
@@ -1367,7 +1371,7 @@ function renderToolsSection() {
   return `<section class="tools-settings" aria-label="Tool settings for new audits">
     <div class="tools-settings-actions">
       <span class="chip soft" id="tools-selected-count" aria-live="polite">${selectedCount} of ${ALL_TOOL_IDS.length} selected</span>
-      <button class="btn small" type="button" data-action="tools-select-all" ${selectedCount === ALL_TOOL_IDS.length ? 'disabled' : ''}>Select all</button>
+      <button class="btn small" type="button" data-action="tools-select-all">${selectedCount === ALL_TOOL_IDS.length ? 'Unselect all' : 'Select all'}</button>
     </div>
     ${TOOL_GROUPS.map((group) => {
       const included = group.items.filter((item) => selection.has(item.id)).length;
@@ -1427,6 +1431,12 @@ function renderProjectsSection() {
     return standardOk && searchOk;
   });
   const showForm = Boolean(state.route.focusForm);
+  const filtersDisabled = !groups.length;
+  const emptyMessage = state.auditsError
+    ? `Project history could not be loaded. Start the local WCGA server with <span class="mono">npm start</span>, then <button class="link-button" type="button" data-action="reload-projects">try again</button>.`
+    : !groups.length
+      ? 'No projects yet. Start a new audit to build your project history.'
+      : 'No projects match this filter.';
   return `${showForm ? renderProjectForm() : ''}
     <div class="projects-library">
       ${showForm ? '' : `<a class="new-audit-card" id="new-audit-card" href="#/new">
@@ -1435,12 +1445,12 @@ function renderProjectsSection() {
       </a>`}
       <div class="projects-toolbar">
         <div class="project-pagination" id="project-pagination" hidden><button class="btn small" type="button" data-action="project-page" data-page="prev">Previous</button><span id="project-page-label"></span><button class="btn small" type="button" data-action="project-page" data-page="next">Next</button></div>
-        <div class="projects-filters"><div class="search" style="position:relative"><span data-icon="search" aria-hidden="true" style="position:absolute;left:11px;top:12px;color:var(--muted)"></span><label class="sr-only" for="project-search">Search projects</label><input class="input" id="project-search" type="search" value="${esc(query)}" placeholder="Search projects" style="padding-left:34px"></div><label class="sr-only" for="project-standard-filter">Filter by audit profile</label><select class="select" id="project-standard-filter"><option value="all" ${filter === 'all' ? 'selected' : ''}>All profiles</option><option value="wcag22aa" ${filter === 'wcag22aa' ? 'selected' : ''}>WCAG 2.2 AA — Recommended</option><option value="ada-title-ii" ${filter === 'ada-title-ii' ? 'selected' : ''}>ADA Title II — WCAG 2.1 AA</option><option value="ada-title-iii" ${filter === 'ada-title-iii' ? 'selected' : ''}>ADA Title III — Assessment</option><option value="section508" ${filter === 'section508' ? 'selected' : ''}>Section 508 — WCAG 2.0 A/AA + ICT</option></select><div class="view-toggle" role="group" aria-label="Project view"><button class="view-icon ${state.projectView !== 'list' ? 'active' : ''}" type="button" data-action="project-view" data-view="cards" aria-label="Card view" title="Card view" aria-pressed="${state.projectView !== 'list'}">${icon('grid')}</button><button class="view-icon ${state.projectView === 'list' ? 'active' : ''}" type="button" data-action="project-view" data-view="list" aria-label="List view" title="List view" aria-pressed="${state.projectView === 'list'}">${icon('list')}</button></div></div>
+        <div class="projects-filters"><div class="search" style="position:relative"><span data-icon="search" aria-hidden="true" style="position:absolute;left:11px;top:12px;color:var(--muted)"></span><label class="sr-only" for="project-search">Search projects</label><input class="input" id="project-search" type="search" value="${esc(query)}" placeholder="Search projects" style="padding-left:34px" ${filtersDisabled ? 'disabled' : ''}></div><label class="sr-only" for="project-standard-filter">Filter by audit profile</label><select class="select" id="project-standard-filter" ${filtersDisabled ? 'disabled' : ''}><option value="all" ${filter === 'all' ? 'selected' : ''}>All profiles</option><option value="wcag22aa" ${filter === 'wcag22aa' ? 'selected' : ''}>WCAG 2.2 AA — Recommended</option><option value="ada-title-ii" ${filter === 'ada-title-ii' ? 'selected' : ''}>ADA Title II — WCAG 2.1 AA</option><option value="ada-title-iii" ${filter === 'ada-title-iii' ? 'selected' : ''}>ADA Title III — Assessment</option><option value="section508" ${filter === 'section508' ? 'selected' : ''}>Section 508 — WCAG 2.0 A/AA + ICT</option></select><div class="view-toggle" role="group" aria-label="Project view"><button class="view-icon ${state.projectView !== 'list' ? 'active' : ''}" type="button" data-action="project-view" data-view="cards" aria-label="Card view" title="Card view" aria-pressed="${state.projectView !== 'list'}" ${filtersDisabled ? 'disabled' : ''}>${icon('grid')}</button><button class="view-icon ${state.projectView === 'list' ? 'active' : ''}" type="button" data-action="project-view" data-view="list" aria-label="List view" title="List view" aria-pressed="${state.projectView === 'list'}" ${filtersDisabled ? 'disabled' : ''}>${icon('list')}</button></div></div>
       </div>
       <div class="project-list ${state.projectView === 'list' ? 'list' : ''}" id="project-list">
         ${groups.map((group) => renderProjectCard(group.latest, group.runs)).join('')}
       </div>
-      <div class="empty-mini" id="project-empty" ${filtered.length ? 'hidden' : ''}>No projects match this filter.</div>
+      <div class="empty-mini" id="project-empty" ${filtered.length ? 'hidden' : ''}>${emptyMessage}</div>
     </div>`;
 }
 
@@ -4017,8 +4027,16 @@ document.addEventListener('click', async (event) => {
     await draftFixes([...state.selected], actionEl);
     return;
   }
+  if (action === 'reload-projects') {
+    actionEl.disabled = true;
+    actionEl.textContent = 'Loading…';
+    await loadAudits(true);
+    render();
+    return;
+  }
   if (action === 'tools-select-all') {
-    state.toolsSelection = new Set(ALL_TOOL_IDS);
+    const selection = currentToolSelection();
+    state.toolsSelection = selection.size === ALL_TOOL_IDS.length ? new Set() : new Set(ALL_TOOL_IDS);
     saveToolSelection();
     updateToolSettingsUi();
     return;
@@ -4079,12 +4097,6 @@ document.addEventListener('change', (event) => {
     const selection = currentToolSelection();
     if (el.checked) selection.add(el.dataset.toolSetting);
     else selection.delete(el.dataset.toolSetting);
-    if (!selection.size) {
-      selection.add(el.dataset.toolSetting);
-      el.checked = true;
-      toast('Keep at least one tool enabled for new audits.', 'error', 5000);
-      return;
-    }
     saveToolSelection();
     updateToolSettingsUi();
     return;
