@@ -97,6 +97,12 @@ Open **http://127.0.0.1:4747**. The public landing page explains the workbench; 
 **Create account** provides the matching two-step sign-up flow. This is a local mockup: no email
 is sent, phone access is intentionally deferred, and the profile is not an authentication boundary.
 
+### Supabase / hosted backend
+
+See [`supabase/README.md`](supabase/README.md) for the Postgres schema, RLS policies, Storage
+buckets, queue helper, and required worker/API setup. Environment variables are listed in
+`.env.example`.
+
 ### Vercel preview
 
 `vercel.json` builds the frontend into `public/` with `npm run build:agent-ui`; Vercel should use

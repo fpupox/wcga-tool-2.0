@@ -3,6 +3,9 @@ dist/
 data/
 .wcga/
 dogfood-output/
+.env
+.env.*
+!.env.example
 *.log
 *.rar
 .DS_Store
