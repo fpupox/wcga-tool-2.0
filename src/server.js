@@ -21,6 +21,7 @@ import {
 } from './agent.js';
 import { buildReportCsv, buildReportHtml, buildReportJson, buildReportPdf, reportFilename } from './report.js';
 import { authenticateRequest, authConfigured, authRequired, canAccessAudit } from './auth.js';
+import { deleteAuditFromCloud, scheduleAuditSync, startCloudSync } from './cloud-sync.js';
 import { getProjectData, getProjectFile, getProjectZip, getSourceZip, syncAllProjects, syncProjectForAudit } from './project-store.js';
 import { failVerificationForAudit } from './verification.js';
 import { CRITERIA_BY_ID } from './wcag.js';
@@ -260,6 +261,7 @@ async function handleApi(req, res, url, pathname) {
     }
     if (!Object.keys(fields).length) { sendError(res, 400, 'Nothing to update'); return; }
     updateAudit(audit.id, fields);
+    scheduleAuditSync(audit.id);
     sendJson(res, 200, { audit: getAudit(audit.id) });
     return;
   }
@@ -280,6 +282,8 @@ async function handleApi(req, res, url, pathname) {
       deleteAuditRecord(child.id);
       try { fs.rmSync(path.join(AUDIT_DATA_DIR, child.id), { recursive: true, force: true }); } catch { /* ignore */ }
     }
+    deleteAuditFromCloud(audit.id).catch(() => {});
+    for (const child of verificationScans) deleteAuditFromCloud(child.id).catch(() => {});
     sendJson(res, 200, { deleted: true, verificationScansDeleted: verificationScans.length });
     return;
   }
@@ -380,6 +384,7 @@ async function handleApi(req, res, url, pathname) {
     const allowed = new Set(['not-reviewed', 'pass', 'fail', 'na']);
     if (!allowed.has(body.status)) { sendError(res, 400, 'Invalid review status'); return; }
     saveManualCheck(audit.id, criterion.id, body.status, String(body.note || '').slice(0, 4000));
+    scheduleAuditSync(audit.id);
     sendJson(res, 200, { saved: true, criterionId: criterion.id, status: body.status });
     return;
   }
@@ -837,6 +842,7 @@ server.listen(PORT, HOST, () => {
   setTimeout(() => {
     try { syncAllProjects(); } catch { /* project backfill is best-effort */ }
   }, 750);
+  startCloudSync();
   if (process.env.npm_lifecycle_event === 'dev') {
     console.warn('  Dev mode: a source change restarts the server and cancels any running audits. Use npm start for real scans.\n');
   }

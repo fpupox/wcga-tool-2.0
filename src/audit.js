@@ -237,6 +237,12 @@ async function runAuditJob(audit, { verification = false } = {}) {
       appendEvent(audit.id, `Verification bookkeeping failed: ${error.message}`, 'error');
     }
 
+    try {
+      const { scheduleAuditSync } = await import('./cloud-sync.js');
+      scheduleAuditSync(audit.id);
+      if (audit.verification_of) scheduleAuditSync(audit.verification_of);
+    } catch { /* cloud mirroring is best-effort */ }
+
     const finalJob = jobs.get(audit.id);
     if (finalJob) jobs.set(audit.id, { ...finalJob, status: 'complete', percent: 100, step: 'Complete' });
   } catch (error) {
@@ -250,6 +256,10 @@ async function runAuditJob(audit, { verification = false } = {}) {
         failVerificationForAudit(audit.id, error.message);
       } catch { /* keep the proposal in review */ }
     }
+    try {
+      const { scheduleAuditSync } = await import('./cloud-sync.js');
+      scheduleAuditSync(audit.id);
+    } catch { /* cloud mirroring is best-effort */ }
     throw error;
   } finally {
     await browser?.close().catch(() => {});
