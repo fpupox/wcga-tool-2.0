@@ -15,8 +15,116 @@ const skillMemory = (globalThis.__wcgaAgentSkills ??= {});
 const tabMemory = (globalThis.__wcgaAgentTab ??= {});
 const SKILLS_KEY = 'wcga-agent-skills';
 const MODE_KEY = 'wcga-agent-mode';
+const SESSION_KEY = 'wcga.session';
+const EXPIRED_MESSAGE = 'Your session expired. Sign in again to continue.';
+let authRefreshPromise = null;
 
 const plural = (count, singular, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`;
+
+function readAuthSession() {
+  try {
+    const value = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return value && typeof value === 'object' ? value : null;
+  } catch { return null; }
+}
+
+function writeAuthSession(session) {
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch { /* localStorage can be unavailable */ }
+}
+
+async function refreshAuthSession(session) {
+  if (authRefreshPromise) return authRefreshPromise;
+  const latest = readAuthSession() || session;
+  const config = globalThis.WCGA_CONFIG || {};
+  const supabaseUrl = String(config.supabaseUrl || '').replace(/\/+$/, '');
+  const supabaseKey = String(config.supabaseKey || '');
+  if (!latest?.refresh_token || !supabaseUrl || !supabaseKey) return '';
+  authRefreshPromise = (async () => {
+    let response;
+    try {
+      response = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { apikey: supabaseKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ refresh_token: latest.refresh_token }),
+      });
+    } catch {
+      throw new Error('Could not reach the authentication service. Check your connection and try again.');
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) {
+      const error = new Error(data.error_description || data.msg || data.message || EXPIRED_MESSAGE);
+      error.sessionExpired = true;
+      throw error;
+    }
+    const current = readAuthSession() || latest;
+    const next = {
+      ...current,
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || current.refresh_token || latest.refresh_token,
+      expires_at: Number(data.expires_at) || (data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : 0),
+      userId: data.user?.id || current.userId || '',
+      email: data.user?.email || current.email || '',
+    };
+    writeAuthSession(next);
+    return next.access_token;
+  })().finally(() => { authRefreshPromise = null; });
+  return authRefreshPromise;
+}
+
+async function getAccessToken({ force = false, staleToken = '' } = {}) {
+  const session = readAuthSession();
+  if (!session) return '';
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = Number(session.expires_at) || 0;
+  const valid = Boolean(session.access_token) && (!expiresAt || expiresAt > now + 30);
+  if (valid && (!force || session.access_token !== staleToken)) return session.access_token;
+  if (session.refresh_token) return refreshAuthSession(session);
+  return valid ? session.access_token : '';
+}
+
+function expireAuthSession() {
+  if (!readAuthSession()) return;
+  writeAuthSession(null);
+  globalThis.dispatchEvent(new CustomEvent('wcga-auth-expired'));
+}
+
+async function authFetch(path, options = {}, allowRetry = true) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
+  let token = '';
+  try {
+    token = await getAccessToken();
+  } catch (error) {
+    if (error?.sessionExpired) {
+      expireAuthSession();
+      throw new Error(EXPIRED_MESSAGE);
+    }
+    throw error;
+  }
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401 && allowRetry) {
+    let refreshed = '';
+    try {
+      refreshed = await getAccessToken({ force: true, staleToken: token });
+    } catch (error) {
+      if (error?.sessionExpired) {
+        expireAuthSession();
+        throw new Error(EXPIRED_MESSAGE);
+      }
+      throw error;
+    }
+    if (refreshed) return authFetch(path, options, false);
+    if (readAuthSession()) {
+      expireAuthSession();
+      throw new Error(EXPIRED_MESSAGE);
+    }
+  }
+  return response;
+}
 
 function textFromMessages(messages) {
   return messages.map((message) => ({
@@ -35,7 +143,7 @@ function makeAdapter(auditId, skillsRef, modeRef) {
     async run({ messages, abortSignal }) {
       const input = textFromMessages(messages);
       chatMemory[auditId] = input;
-      const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/agent/chat`, {
+      const response = await authFetch(`/api/audits/${encodeURIComponent(auditId)}/agent/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -55,9 +163,7 @@ function makeAdapter(auditId, skillsRef, modeRef) {
 }
 
 async function requestJson(path, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
-  const response = await fetch(path, { ...options, headers });
+  const response = await authFetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;

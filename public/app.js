@@ -627,6 +627,11 @@ function expireSession(message) {
   navigate('#/login');
 }
 
+window.addEventListener('wcga-auth-expired', () => {
+  if (state.session) expireSession('Your session expired. Sign in again to continue.');
+  else if (parseRoute().name !== 'login') navigate('#/login');
+});
+
 async function pickNativeFolder() {
   const result = await api('/api/system/pick-folder', { method: 'POST' });
   return result?.path || '';
