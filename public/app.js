@@ -19,6 +19,89 @@ function saveScanPreference(scope, remember) {
 
 const scanPreference = loadScanPreference();
 
+const WCGA_CONFIG = window.WCGA_CONFIG || {};
+const SUPABASE_URL = String(WCGA_CONFIG.supabaseUrl || '').replace(/\/+$/, '');
+const SUPABASE_KEY = String(WCGA_CONFIG.supabaseKey || '');
+const SUPABASE_READY = Boolean(SUPABASE_URL && SUPABASE_KEY);
+
+async function supabaseRequest(path, { method = 'GET', body, token, headers = {} } = {}) {
+  if (!SUPABASE_READY) throw new Error('Supabase is not configured for this build.');
+  const requestHeaders = { apikey: SUPABASE_KEY, ...headers };
+  if (token) requestHeaders.authorization = `Bearer ${token}`;
+  if (body !== undefined && !requestHeaders['content-type']) requestHeaders['content-type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(`${SUPABASE_URL}${path}`, {
+      method,
+      headers: requestHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Could not reach the authentication service. Check your connection and try again.');
+  }
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!response.ok) {
+    const message = (data && typeof data === 'object' && (data.error_description || data.msg || data.message || data.error))
+      || `Authentication failed (${response.status})`;
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function sessionFromSupabaseAuth(data, fallbackName = '') {
+  const user = data?.user || {};
+  const metadata = user.user_metadata || {};
+  const email = user.email || '';
+  const emailName = email ? email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase()) : '';
+  const expiresAt = Number(data?.expires_at) || (data?.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : 0);
+  return {
+    name: metadata.full_name || metadata.name || fallbackName || emailName || 'Reviewer',
+    email,
+    phone: user.phone || '',
+    method: 'email',
+    userId: user.id || '',
+    access_token: data?.access_token || '',
+    refresh_token: data?.refresh_token || '',
+    expires_at: expiresAt,
+    createdAt: Date.now(),
+  };
+}
+
+async function supabaseSignIn(email, password) {
+  return supabaseRequest('/auth/v1/token?grant_type=password', {
+    method: 'POST',
+    body: { email, password },
+  });
+}
+
+async function supabaseSignUp(email, password, name) {
+  return supabaseRequest('/auth/v1/signup', {
+    method: 'POST',
+    body: { email, password, data: { full_name: name || '' } },
+  });
+}
+
+async function ensureSupabaseSession() {
+  const session = state.session;
+  if (!SUPABASE_READY || !session) return session;
+  if (!session.access_token && !session.refresh_token) return null;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (session.access_token && (!session.expires_at || Number(session.expires_at) > nowSeconds + 30)) return session;
+  if (!session.refresh_token) return session;
+  const data = await supabaseRequest('/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST',
+    body: { refresh_token: session.refresh_token },
+  });
+  const next = { ...sessionFromSupabaseAuth(data, session.name), createdAt: session.createdAt || Date.now() };
+  state.session = next;
+  saveSession(next);
+  return next;
+}
+
 const state = {
   route: parseRoute(),
   workspaceTarget: null,
@@ -64,6 +147,7 @@ const state = {
     refreshing: false,
   },
   loginError: null,
+  loginNotice: null,
   loginNext: null,
   auth: {
     mode: 'login',
@@ -497,6 +581,15 @@ function focusRouteMain() {
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
+  if (SUPABASE_READY && state.session) {
+    try {
+      const session = await ensureSupabaseSession();
+      if (session?.access_token) headers.authorization = `Bearer ${session.access_token}`;
+    } catch {
+      expireSession('Your session expired. Sign in again to continue.');
+      throw new Error('Your session expired. Sign in again to continue.');
+    }
+  }
   const response = await fetch(path, { ...options, headers });
   const type = response.headers.get('content-type') || '';
   let data;
@@ -507,11 +600,31 @@ async function api(path, options = {}) {
   }
   if (!response.ok) {
     const message = (data && typeof data === 'object' && data.error) || (typeof data === 'string' && data) || `Request failed (${response.status})`;
+    if (response.status === 401 && SUPABASE_READY && state.session) {
+      expireSession('Your session expired. Sign in again to continue.');
+      throw new Error('Your session expired. Sign in again to continue.');
+    }
     const error = new Error(message);
     error.status = response.status;
     throw error;
   }
   return data;
+}
+
+function expireSession(message) {
+  saveSession(null);
+  state.session = null;
+  state.audits = null;
+  state.auditsError = null;
+  state.detail = null;
+  state.currentAuditId = null;
+  state.selected?.clear?.();
+  state.loginNext = null;
+  resetAuth();
+  state.loginError = message || null;
+  closeDrawer();
+  setMenu(false);
+  navigate('#/login');
 }
 
 async function pickNativeFolder() {
@@ -1242,12 +1355,13 @@ function renderLogin() {
     <div class="login-top"><a class="landing-brand" href="#/"><span class="brand-mark daxatech-mark" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span><span><strong>WCGA</strong><small>Accessibility workbench</small></span></a><a class="btn ghost small" href="#/">Back to site</a></div>
     <div class="login-card auth-card">
       <h1>${signedIn ? 'Welcome back.' : mode === 'signup' ? 'Create your workspace.' : 'Welcome back.'}</h1>
-      <p>${signedIn ? 'Your projects, evidence and fix history are ready.' : mode === 'signup' ? 'Set up a local workspace profile with your email address. This preview does not send email.' : 'Sign in with the email address you use for this workspace.'}</p>
+      <p>${signedIn ? 'Your projects, evidence and fix history are ready.' : mode === 'signup' ? 'Create your workspace with a real email address.' : 'Sign in with your email address to open your workspace.'}</p>
       ${state.loginError ? `<p class="form-error" role="alert">${esc(state.loginError)}</p>` : ''}
-      ${signedIn ? `<div class="session-summary"><span class="avatar">${esc((state.session.name || 'R').slice(0, 1).toUpperCase())}</span><div><strong>${esc(state.session.name || 'Reviewer')}</strong><span>${esc(state.session.email || state.session.phone || 'Local workspace')}</span></div></div>
+      ${state.loginNotice ? `<p class="form-notice" role="status">${esc(state.loginNotice)}</p>` : ''}
+      ${signedIn ? `<div class="session-summary"><span class="avatar">${esc((state.session.name || 'R').slice(0, 1).toUpperCase())}</span><div><strong>${esc(state.session.name || 'Reviewer')}</strong><span>${esc(state.session.email || state.session.phone || 'Workspace account')}</span></div></div>
         <a class="btn accent wide" href="#/workspace">Continue to workspace ${icon('arrow')}</a>
         <button class="btn ghost wide" type="button" data-action="logout">Use a different profile</button>`
-        : `<div class="auth-email-note">${icon('mail')} Email access for now</div>
+        : `<div class="auth-email-note">${icon('mail')} Secure email sign-in</div>
         <div class="auth-progress" aria-label="Account access step ${step} of 2">
           <span class="${step === 1 ? 'active' : 'done'}">1 <strong>Contact</strong></span>
           <span class="${step === 2 ? 'active' : ''}">2 <strong>${esc(secondStepLabel)}</strong></span>
@@ -1260,7 +1374,7 @@ function renderLogin() {
         <p class="auth-switch">${mode === 'signup'
     ? `Already have an account? <button type="button" data-action="auth-mode" data-mode="login">Sign in</button>`
     : `New to this workspace? <button type="button" data-action="auth-mode" data-mode="signup">Create account</button>`}</p>
-        <p class="login-note">Preview mode: any valid email is accepted. Use any 8+ character password. Local access only; this is not an authentication boundary.</p>`}
+        <p class="login-note">${SUPABASE_READY ? 'Accounts are secured by Supabase Auth. Use your real email and a password of at least 8 characters.' : 'Authentication is not configured for this build.'}</p>`}
     </div>
   </div>`;
 }
@@ -3328,75 +3442,82 @@ function scrollLandingSection(targetId) {
 function resetAuth({ mode = null, method = null } = {}) {
   state.auth = {
     mode: mode || state.auth.mode || 'login',
-    method: method || state.auth.method || 'email',
+    method: 'email',
     step: 1,
     draft: { name: '', email: '', phone: '', password: '', code: '' },
   };
   state.loginError = null;
+  state.loginNotice = null;
 }
 
-async function completeAuth({ name, email, phone, method }) {
+function authErrorMessage(error) {
+  const message = String(error?.message || '');
+  if (/invalid login credentials/i.test(message)) return 'Incorrect email or password.';
+  if (/email not confirmed/i.test(message)) return 'Confirm your email address first, then sign in.';
+  if (/user already registered|already been registered/i.test(message)) return 'That email already has an account. Sign in instead.';
+  if (/rate limit|too many/i.test(message)) return 'Too many attempts. Wait a moment and try again.';
+  if (/password/i.test(message) && /(6|short|characters)/i.test(message)) return 'Use a password with at least 6 characters.';
+  return message || 'Authentication failed. Try again.';
+}
+
+async function completeAuth({ name, email, phone, method, auth = null }) {
   const emailName = email
     ? email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase())
     : '';
-  state.session = {
-    name: name || emailName || 'Reviewer',
-    email: email || '',
-    phone: phone || '',
-    method,
-    createdAt: Date.now(),
-  };
+  if (SUPABASE_READY) {
+    const session = sessionFromSupabaseAuth(auth || {}, name);
+    if (!session.access_token) throw new Error('Sign in did not return a session. Check your email and try again.');
+    state.session = session;
+  } else {
+    state.session = {
+      name: name || emailName || 'Reviewer',
+      email: email || '',
+      phone: phone || '',
+      method,
+      createdAt: Date.now(),
+    };
+  }
   state.loginError = null;
+  state.loginNotice = null;
   saveSession(state.session);
-  await loadAccount(true);
-  updateProfileChrome();
   state.audits = null;
   state.auditsError = null;
+  state.settings = null;
+  state.account = null;
+  updateProfileChrome();
   state.form.standard = state.standard;
+  try { await loadAccount(true); } catch { /* account settings can load with the workspace */ }
   const next = state.loginNext || '#/workspace';
   state.loginNext = null;
   navigate(next);
 }
 
-async function handleAuthSubmit(form) {
+async function handleAuthSubmit(form, submitButton = null) {
   const auth = state.auth;
   const draft = auth.draft;
   const value = (name) => String(form.querySelector(`[name="${name}"]`)?.value || '').trim();
   if (auth.step === 1) {
     if (auth.mode === 'signup') draft.name = value('name');
     if (auth.method === 'phone') {
-      draft.phone = value('phone');
-      if (draft.phone.replace(/\D/g, '').length < 7) {
-        state.loginError = 'Enter a phone number with at least 7 digits.';
-        render();
-        return;
-      }
-    } else {
-      draft.email = value('email');
-      if (!draft.email) {
-        state.loginError = 'Enter your email address.';
-        render();
-        return;
-      }
+      state.loginError = 'Phone sign-in is not enabled. Use your email address.';
+      render();
+      return;
+    }
+    draft.email = value('email');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email)) {
+      state.loginError = 'Enter a valid email address.';
+      render();
+      return;
     }
     auth.step = 2;
     state.loginError = null;
+    state.loginNotice = null;
     render();
     return;
   }
   if (auth.method === 'phone') {
-    draft.code = value('code');
-    if (draft.code !== '123456') {
-      state.loginError = 'Use the mock verification code 123456.';
-      render();
-      return;
-    }
-    await completeAuth({
-      name: draft.name || 'Reviewer',
-      email: '',
-      phone: draft.phone,
-      method: 'phone',
-    });
+    state.loginError = 'Phone sign-in is not enabled. Use your email address.';
+    render();
     return;
   }
   draft.password = value('password');
@@ -3405,19 +3526,51 @@ async function handleAuthSubmit(form) {
     render();
     return;
   }
-  await completeAuth({
-    name: draft.name || '',
-    email: draft.email,
-    phone: '',
-    method: 'email',
-  });
+  if (!SUPABASE_READY) {
+    state.loginError = 'Authentication is not configured for this build.';
+    render();
+    return;
+  }
+  setButtonBusy(submitButton, true, auth.mode === 'signup' ? 'Creating account…' : 'Signing in…');
+  try {
+    if (auth.mode === 'signup') {
+      const data = await supabaseSignUp(draft.email.trim(), draft.password, draft.name);
+      if (data?.access_token) {
+        await completeAuth({ name: draft.name || '', email: draft.email, phone: '', method: 'email', auth: data });
+        return;
+      }
+      state.loginNotice = 'Account created. Check your email inbox to confirm your address, then sign in.';
+      state.auth = {
+        mode: 'login',
+        method: 'email',
+        step: 1,
+        draft: { name: '', email: draft.email, phone: '', password: '', code: '' },
+      };
+      state.loginError = null;
+      render();
+      return;
+    }
+    const data = await supabaseSignIn(draft.email.trim(), draft.password);
+    await completeAuth({ name: draft.name || '', email: draft.email, phone: '', method: 'email', auth: data });
+  } catch (error) {
+    state.loginError = authErrorMessage(error);
+    state.loginNotice = null;
+    render();
+  } finally {
+    setButtonBusy(submitButton, false);
+  }
 }
 
 function logout() {
+  if (SUPABASE_READY && state.session?.access_token) {
+    supabaseRequest('/auth/v1/logout', { method: 'POST', token: state.session.access_token }).catch(() => {});
+  }
   saveSession(null);
   state.session = null;
   state.audits = null;
   state.auditsError = null;
+  state.settings = null;
+  state.account = null;
   state.detail = null;
   state.currentAuditId = null;
   state.selected.clear();
@@ -3718,6 +3871,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'auth-back') {
     state.auth.step = 1;
     state.loginError = null;
+    state.loginNotice = null;
     render();
     return;
   }
@@ -4287,7 +4441,7 @@ document.addEventListener('submit', async (event) => {
   }
   if (form.matches('[data-form="auth"]')) {
     event.preventDefault();
-    await handleAuthSubmit(form);
+    await handleAuthSubmit(form, form.querySelector('button[type="submit"]'));
     return;
   }
   if (form.matches('[data-form="chat"]')) {
@@ -4439,8 +4593,26 @@ window.addEventListener('hashchange', () => {
 
 async function boot() {
   hydrateIcons(document);
+  if (SUPABASE_READY) {
+    if (state.session && !state.session.access_token && !state.session.refresh_token) {
+      state.session = null;
+      saveSession(null);
+    } else if (state.session?.refresh_token) {
+      try {
+        await ensureSupabaseSession();
+      } catch {
+        state.session = null;
+        saveSession(null);
+      }
+    }
+  }
   updateProfileChrome();
-  await Promise.allSettled([loadAudits(), loadSettings(), state.session ? loadAccount() : Promise.resolve()]);
+  const signedIn = Boolean(state.session);
+  await Promise.allSettled([
+    signedIn ? loadAudits() : Promise.resolve(),
+    signedIn ? loadSettings() : Promise.resolve(),
+    signedIn ? loadAccount() : Promise.resolve(),
+  ]);
   state.route = parseRoute();
   if (state.route.name === 'audit') {
     state.currentAuditId = state.route.id;

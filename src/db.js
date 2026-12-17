@@ -10,6 +10,7 @@ db.exec('PRAGMA busy_timeout = 5000;');
 db.exec(`
 CREATE TABLE IF NOT EXISTS audits (
   id TEXT PRIMARY KEY,
+  user_id TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'queued',
@@ -133,6 +134,9 @@ try {
   if (!auditColumns.some((column) => column.name === 'profile')) {
     db.exec('ALTER TABLE audits ADD COLUMN profile TEXT');
   }
+  if (!auditColumns.some((column) => column.name === 'user_id')) {
+    db.exec('ALTER TABLE audits ADD COLUMN user_id TEXT');
+  }
 } catch { /* the table may be created by an older schema; keep startup resilient */ }
 
 // Applied-change metadata: file list, backups and timestamps used by checkpoints.
@@ -149,10 +153,10 @@ export function createAuditRecord(data) {
   const t = now();
   const id = data.id || uid('aud');
   db.prepare(`INSERT INTO audits
-    (id, created_at, updated_at, status, source_type, source, source_root, project_name, base_url, standard, profile, options_json, progress_json, verification_of)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    (id, user_id, created_at, updated_at, status, source_type, source, source_root, project_name, base_url, standard, profile, options_json, progress_json, verification_of)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(
-      id, t, t, data.status || 'queued', data.sourceType, data.source,
+      id, data.userId || null, t, t, data.status || 'queued', data.sourceType, data.source,
       data.sourceRoot || null, data.projectName || null, data.baseUrl || null, data.standard || 'wcag22aa',
       data.profile || null, JSON.stringify(data.options || {}), JSON.stringify([]), data.verificationOf || null,
     );
@@ -172,7 +176,10 @@ export function getAudit(id) {
   return row ? hydrateAudit(row) : null;
 }
 
-export function listAudits(limit = 30) {
+export function listAudits(limit = 30, userId = null) {
+  if (userId) {
+    return db.prepare('SELECT * FROM audits WHERE user_id = ? ORDER BY created_at DESC LIMIT ?').all(userId, limit).map(hydrateAudit);
+  }
   return db.prepare('SELECT * FROM audits ORDER BY created_at DESC LIMIT ?').all(limit).map(hydrateAudit);
 }
 

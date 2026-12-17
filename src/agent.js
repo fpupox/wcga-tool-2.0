@@ -553,6 +553,7 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
     };
     delete options.html;
     const newAudit = createAuditRecord({
+      userId: audit.user_id || null,
       sourceType: verificationSource.sourceType,
       source: verificationSource.source,
       sourceRoot: verificationSource.source,

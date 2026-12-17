@@ -20,6 +20,7 @@ import {
   saveAgentSettings, testAgentConnection,
 } from './agent.js';
 import { buildReportCsv, buildReportHtml, buildReportJson, buildReportPdf, reportFilename } from './report.js';
+import { authenticateRequest, authConfigured, authRequired, canAccessAudit } from './auth.js';
 import { getProjectData, getProjectFile, getProjectZip, getSourceZip, syncAllProjects, syncProjectForAudit } from './project-store.js';
 import { failVerificationForAudit } from './verification.js';
 import { CRITERIA_BY_ID } from './wcag.js';
@@ -96,6 +97,39 @@ const server = http.createServer(async (req, res) => {
 
 async function handleApi(req, res, url, pathname) {
   const method = req.method || 'GET';
+  const publicApi = pathname === '/api/health' || pathname === '/api/system/capabilities';
+
+  if (!publicApi) {
+    if (authRequired() && !authConfigured()) {
+      sendError(res, 503, 'Authentication is not configured on the server.');
+      return;
+    }
+    const user = await authenticateRequest(req);
+    if (authRequired() && !user) {
+      sendError(res, 401, 'Sign in to continue.');
+      return;
+    }
+    req.user = user;
+    if (user && user.role !== 'admin') {
+      const accessMatch = /^\/api\/audits\/([^/]+)/.exec(pathname);
+      if (accessMatch) {
+        const candidate = getAudit(decodeURIComponent(accessMatch[1]));
+        if (candidate && !canAccessAudit(candidate, user)) {
+          sendError(res, 404, 'Audit not found');
+          return;
+        }
+      }
+      const proposalAccessMatch = /^\/api\/proposals\/([^/]+)/.exec(pathname);
+      if (proposalAccessMatch) {
+        const proposal = getProposal(decodeURIComponent(proposalAccessMatch[1]));
+        const candidate = proposal ? getAudit(proposal.audit_id) : null;
+        if (candidate && !canAccessAudit(candidate, user)) {
+          sendError(res, 404, 'Proposal not found');
+          return;
+        }
+      }
+    }
+  }
 
   if (pathname === '/api/health' && method === 'GET') {
     sendJson(res, 200, {
@@ -123,7 +157,8 @@ async function handleApi(req, res, url, pathname) {
 
   if (pathname === '/api/audits' && method === 'GET') {
     const limit = clampNumber(url.searchParams.get('limit'), 1, 100, 30);
-    const audits = listAudits(limit).map((audit) => ({
+    const scopeUserId = req.user && req.user.role !== 'admin' ? req.user.id : null;
+    const audits = listAudits(limit, scopeUserId).map((audit) => ({
       ...audit,
       options: stripLargeOptions(audit.options),
       liveStatus: jobs.get(audit.id)?.status || audit.status,
@@ -134,7 +169,7 @@ async function handleApi(req, res, url, pathname) {
 
   if (pathname === '/api/audits' && method === 'POST') {
     const body = await readJsonBody(req, 3 * 1024 * 1024);
-    const created = await createAuditFromRequest(body);
+    const created = await createAuditFromRequest(body, req.user?.id || null);
     startAudit(created);
     sendJson(res, 201, { audit: { ...created, options: stripLargeOptions(created.options) }, auditId: created.id });
     return;
@@ -182,7 +217,7 @@ async function handleApi(req, res, url, pathname) {
     }
     if (audit.source_type === 'folder' && options.entry) body.entry = options.entry;
     if (audit.source_type === 'url' && options.agentSourceRoot) body.agentSourceRoot = options.agentSourceRoot;
-    const created = await createAuditFromRequest(body);
+    const created = await createAuditFromRequest(body, audit.user_id || req.user?.id || null);
     startAudit(created);
     sendJson(res, 201, { audit: { ...created, options: stripLargeOptions(created.options) }, auditId: created.id });
     return;
@@ -632,7 +667,7 @@ function stripLargeOptions(options = {}) {
   return { ...rest, htmlLength: html ? String(html).length : undefined };
 }
 
-async function createAuditFromRequest(body) {
+async function createAuditFromRequest(body, userId = null) {
   const sourceType = String(body.sourceType || '').toLowerCase();
   const profile = getProfile(String(body.profile || body.standard || 'wcag22aa'), String(body.standard || 'wcag22aa'));
   const standard = profile.technicalStandard;
@@ -707,6 +742,7 @@ async function createAuditFromRequest(body) {
 
   const audit = createAuditRecord({
     id,
+    userId,
     sourceType,
     source,
     sourceRoot,
