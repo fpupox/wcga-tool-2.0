@@ -183,11 +183,12 @@ by source: re-auditing adds a run to the same project, and the project card expo
 history. The new-audit form chooses the profile for the next audit; a project keeps the profile
 it was audited against.
 
-For **Local folder**, the folder field opens the operating system's native folder picker on the
-machine running the server. The selected path is returned to the form and used as the audit
-source. The same picker is available from **Browse** in **Project Edit** for the project's
-source folder. The picker requires a desktop session; if it is unavailable, the form falls back
-to manual path entry.
+For **Local folder** on a local server, the folder field opens the operating system's native
+folder picker on the machine running the server. The selected path is returned to the form and
+used as the audit source. Hosted deployments use browser uploads instead: pasted HTML, an HTML
+file, or an uploaded folder is stored on the server, and hosted **Edit project** shows that
+managed source read-only rather than calling a native picker. The local picker requires a
+desktop session; if it is unavailable, the form falls back to manual path entry.
 
 Audit profiles preserve three separate layers:
 
@@ -255,10 +256,20 @@ code snippet instead of a guessed edit.
 Open **Agent** in the sidebar to:
 
 - choose the local engine, the local OpenCode desktop API, or another API model;
-- pick an open or paid model preset such as OpenRouter, Groq, Ollama, LM Studio, OpenAI or a
-  Claude route through OpenRouter, or enter any compatible base URL and model;
-- keep API keys local to the database. The OpenCode option reuses the desktop service on this
-  machine and its current default model, so it stores no key.
+- pick a model preset such as **OpenRouter · Free router (auto, $0)** (`openrouter/free`),
+  OpenRouter Claude Sonnet (paid), Groq, Ollama, LM Studio or OpenAI, or enter any compatible
+  base URL and model;
+- keep API keys local to the database. OpenRouter requires a saved OpenRouter API key.
+  OpenRouter requests include attribution headers and, for free models, automatically disable
+  hidden reasoning (`reasoning: { enabled: false }`) so free models spend their output budget on
+  usable content; transient 429/5xx/empty responses are retried. The OpenCode option reuses the
+  desktop service on this machine and its current default model, so it stores no key.
+
+Large uploaded HTML files (up to 25 MB in the hosted browser picker) are read by the agent and
+by the local engine (32 MB per HTML file and 40 MB total source per audit). Source context sent
+to an API model uses targeted excerpts around the selected findings' markup, attributes,
+selectors and text for large files, so the model sees the relevant CSS and markup instead of
+only the start of the file. Workspace file listings read metadata only and stay fast.
 
 ### DAXA workspace
 
@@ -279,8 +290,12 @@ The audit **Agent** tab is a full-width bot surface, not a sidebar. DAXA keeps f
 **Fix everything** drafts all viable automated findings into one proposal, backs up every
 touched file, applies the patches, and starts a verification scan. If no safe local patch
 exists, the proposal stays in the review queue with recipes and snippets instead. A
-guidance-only proposal can be **Assigned to DAXA** for a re-draft with the selected skills, or
-**Accepted** as guidance without changing source files.
+guidance-only proposal with a linked source folder can be **Assigned to DAXA** for a re-draft
+with the selected skills, or **Accepted** as guidance without changing source files. Guidance
+for an audit with no linked source (such as a live URL audit) does not show **Assign to DAXA**;
+the card instead explains that a new audit with pasted HTML, an HTML file, or an uploaded
+folder is needed for source patches. API fallback warnings are surfaced clearly in the toast
+and on the proposal.
 
 The gear icon in the topbar opens **Account settings** for owner name, email, phone, billing
 email and local payment reference. It is also linked from the Agent screen. The agent model
@@ -395,6 +410,8 @@ Node HTTP server (src/server.js, bound to 127.0.0.1:4747)
 | `src/ada-standards.js` | Official ADA Standards importer, search index, citations and refresh service |
 | `src/fix-engine.js` | Source scanning, patch generation, backups and writes |
 | `src/agent.js` | Local/LLM proposal drafting, fix-all, accept/reject/assign, checkpoints, rollback, chat, settings |
+| `src/llm-http.js` | OpenAI-compatible/OpenRouter request building, free-model reasoning controls, retries and response parsing |
+| `src/source-excerpts.js` | Targeted large-file source context/excerpt builder for LLM prompts |
 | `src/agent-skills.js` | Skill definitions, selection normalization and prompt fragments for DAXA |
 | `src/project-store.js` | Per-project folders, versioned source copies, audit snapshots and exports |
 | `src/zip.js` | Dependency-free ZIP writer for project and source exports |

@@ -2286,7 +2286,7 @@ function renderAgentTab(detail) {
           <button class="btn accent" type="button" data-action="draft-plan" ${!detail.findings.length || state.busy || !auditFixesReady() ? 'disabled' : ''} title="${auditFixesReady() ? 'Draft a fix plan' : 'Wait for the audit scan to finish'}">${selected ? 'Draft plan for selection' : 'Draft plan for top issues'} ${icon('spark')}</button>
         </div>
       </div>
-      ${proposals.length ? `<div class="proposal-list">${proposals.map(proposalCard).join('')}</div>` : `<div class="empty-mini">No fix plan yet. Select findings, or draft one for the top issues. Nothing is edited until you approve a proposal.</div>`}
+      ${proposals.length ? `<div class="proposal-list">${proposals.map((proposal) => proposalCard(proposal, detail)).join('')}</div>` : `<div class="empty-mini">No fix plan yet. Select findings, or draft one for the top issues. Nothing is edited until you approve a proposal.</div>`}
     </div>
   </section>`;
 }
@@ -2303,14 +2303,16 @@ function proposalReviewClient(proposal) {
   return { required: reasons.length > 0, reasons };
 }
 
-function proposalCard(proposal) {
+function proposalCard(proposal, detail = null) {
   const status = proposal.status || 'draft';
   const verification = proposal.verification;
+  const audit = detail?.audit || state.detail?.audit || null;
+  const hasSource = Boolean(audit?.source_root);
   const review = proposalReviewClient(proposal);
   const canApply = status === 'draft' && proposal.patches?.length;
   const canReject = status === 'draft';
-  const canAssign = status === 'draft' && !proposal.patches?.length;
-  const canAccept = canAssign;
+  const canAssign = status === 'draft' && !proposal.patches?.length && hasSource;
+  const canAccept = status === 'draft' && !proposal.patches?.length;
   const targetGroups = [];
   const seenTargets = new Set();
   for (const target of proposal.targets || []) {
@@ -2337,6 +2339,9 @@ function proposalCard(proposal) {
     <div class="proposal-body">
       ${targets.length ? `<div class="proposal-targets">${targets.map((t) => `<span class="chip soft" title="${esc(t.pageUrl || '')}">${esc(truncate(t.title, 60))}${t.count > 1 ? ` ×${t.count}` : ''}</span>`).join('')}${targetGroups.length > 5 ? `<span class="chip soft">+${targetGroups.length - 5}</span>` : ''}</div>` : ''}
       ${review.required ? `<div class="warning-box">${icon('alert')}<div><strong>Review required before applying.</strong> ${review.reasons.map((reason) => esc(reason)).join(' ')}</div></div>` : ''}
+      ${status === 'draft' && !proposal.patches?.length && !hasSource ? `<div class="warning-box">${icon('alert')}<div><strong>No source is linked, so this plan is guidance only.</strong> ${audit?.sourceType === 'url' ? 'This URL audit has no uploaded source file to patch.' : 'This audit has no uploaded source file to patch.'} ${REMOTE_BROWSER
+        ? '<a href="#/new">Start a new audit with pasted HTML, an HTML file, or an uploaded folder</a> to let DAXA propose exact source patches.'
+        : `<button class="link-button" type="button" data-action="edit-project" data-id="${esc(audit?.id || '')}">Link a source folder</button> to let DAXA propose exact source patches.`}</div></div>` : ''}
       ${(proposal.warnings || []).length ? `<div class="warning-box">${icon('alert')}<div>${proposal.warnings.map((w) => esc(w)).join('<br>')}</div></div>` : ''}
       ${(proposal.patches || []).map((patch) => `<details class="patch">
         <summary>
@@ -2938,13 +2943,14 @@ function renderAgentSection() {
           <label for="model-preset">Model provider</label>
           <select class="select" id="model-preset">
             <option value="">Custom / current</option>
-            <option value="openrouter" data-base="https://openrouter.ai/api/v1" data-model="meta-llama/llama-3.3-70b-instruct">OpenRouter · Llama 3.3 70B</option>
+            <option value="openrouter-free" data-base="https://openrouter.ai/api/v1" data-model="openrouter/free">OpenRouter · Free router (auto, $0)</option>
             <option value="groq" data-base="https://api.groq.com/openai/v1" data-model="llama-3.3-70b-versatile">Groq · Llama 3.3 70B</option>
             <option value="ollama" data-base="http://127.0.0.1:11434/v1" data-model="llama3.2">Ollama · local Llama</option>
             <option value="lmstudio" data-base="http://127.0.0.1:1234/v1" data-model="local-model">LM Studio · local</option>
             <option value="openai" data-base="https://api.openai.com/v1" data-model="gpt-4.1-mini">OpenAI · GPT-4.1 mini</option>
-            <option value="openrouter-paid" data-base="https://openrouter.ai/api/v1" data-model="anthropic/claude-sonnet-4">OpenRouter · Claude Sonnet</option>
+            <option value="openrouter-paid" data-base="https://openrouter.ai/api/v1" data-model="anthropic/claude-sonnet-4">OpenRouter · Claude Sonnet (paid)</option>
           </select>
+          <p class="hint">OpenRouter · Free router uses <span class="mono">openrouter/free</span> and disables hidden reasoning so free models return usable content. Save an OpenRouter API key first.</p>
         </div>
         <div class="field"><label for="agent-base-url">Base URL</label><input class="input mono" id="agent-base-url" type="text" value="${esc(config.baseUrl || '')}" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></div>
         <div class="field"><label for="agent-model">Model</label><input class="input mono" id="agent-model" type="text" value="${esc(config.model || '')}" placeholder="model-id" autocomplete="off" spellcheck="false"></div>
@@ -3029,12 +3035,13 @@ function renderSettingsView() {  if (!state.settings) {
             <label for="model-preset">Open model preset</label>
             <select class="select" id="model-preset">
               <option value="">Custom / current configuration</option>
-              <option value="openrouter" data-base="https://openrouter.ai/api/v1" data-model="meta-llama/llama-3.3-70b-instruct">OpenRouter · Llama 3.3 70B</option>
+              <option value="openrouter-free" data-base="https://openrouter.ai/api/v1" data-model="openrouter/free">OpenRouter · Free router (auto, $0)</option>
+              <option value="openrouter-paid" data-base="https://openrouter.ai/api/v1" data-model="anthropic/claude-sonnet-4">OpenRouter · Claude Sonnet (paid)</option>
               <option value="groq" data-base="https://api.groq.com/openai/v1" data-model="llama-3.3-70b-versatile">Groq · Llama 3.3 70B</option>
               <option value="ollama" data-base="http://127.0.0.1:11434/v1" data-model="llama3.2">Ollama · local Llama</option>
               <option value="lmstudio" data-base="http://127.0.0.1:1234/v1" data-model="local-model">LM Studio · local OpenAI-compatible</option>
             </select>
-            <p class="hint">A convenience for common open-model endpoints. You can still edit the base URL and model manually.</p>
+            <p class="hint">OpenRouter · Free router (auto, $0) uses <span class="mono">openrouter/free</span> with your saved OpenRouter key and disables hidden reasoning so free models do not spend the reply budget before returning content. You can still edit the base URL and model manually.</p>
           </div>
           <div class="field" style="margin-bottom:13px">
             <label for="agent-base-url">Base URL</label>
@@ -3174,6 +3181,27 @@ async function saveManual(criterionId, status, note) {
   }
 }
 
+function llmFallbackWarning(proposal) {
+  const warnings = Array.isArray(proposal?.warnings) ? proposal.warnings : [];
+  return warnings.find((item) => /^LLM agent unavailable:/i.test(String(item))) || '';
+}
+
+function llmFallbackReason(warning) {
+  return String(warning || '')
+    .replace(/^LLM agent unavailable:\s*/i, '')
+    .replace(/\.?\s*Used the local fix engine instead\.?\s*$/i, '')
+    .replace(/\.\s*$/, '')
+    .trim();
+}
+
+function llmFallbackToast(warning, { patches = 0 } = {}) {
+  const reason = llmFallbackReason(warning);
+  if (patches > 0) {
+    return `API model unavailable — drafted ${plural(patches, 'local patch', 'local patches')} with the local engine instead: ${reason}.`;
+  }
+  return `API model unavailable: ${reason}. No source patch was drafted; guidance is ready.`;
+}
+
 async function applyAllFixes(button = null) {
   if (state.busy || !state.detail) return;
   const auditId = state.detail.audit.id;
@@ -3182,7 +3210,9 @@ async function applyAllFixes(button = null) {
     return;
   }
   if (!state.detail.audit.source_root) {
-    toast('Link a local source folder in Edit project before applying all fixes.', 'info', 7000);
+    toast(REMOTE_BROWSER
+      ? 'This audit has no uploaded source to patch. Start a new audit with pasted HTML, an HTML file, or an uploaded folder.'
+      : 'Link a local source folder in Edit project before applying all fixes.', 'info', 9000);
     return;
   }
   const ok = window.confirm('DAXA will draft every viable fix in one proposal. Patches with medium/low confidence or partial coverage will pause for review instead of being written automatically. Continue?');
@@ -3194,11 +3224,21 @@ async function applyAllFixes(button = null) {
       method: 'POST',
       body: '{}',
     });
+    const drafted = result.drafted || result.proposal || null;
+    const fallback = llmFallbackWarning(drafted);
     if (result.applied) {
       const files = result.applied.files?.length || 0;
-      toast(`Applied ${plural(result.applied.applied || 0, 'patch', 'patches')} across ${plural(files, 'file')}.${result.verificationAuditId ? ' A verification scan is running.' : ''}`, 'success', 7000);
+      const base = `Applied ${plural(result.applied.applied || 0, 'patch', 'patches')} across ${plural(files, 'file')}.${result.verificationAuditId ? ' A verification scan is running.' : ''}`;
+      if (fallback) {
+        toast(`${base} The API model was unavailable, so the local engine drafted these patches: ${llmFallbackReason(fallback)}.`, 'error', 11000);
+      } else {
+        toast(base, 'success', 7000);
+      }
     } else if (result.reviewRequired) {
-      toast(`Fix-all paused for review: ${(result.reviewReasons || []).join(' ')} Open Agent to review the proposal.`, 'info', 10000);
+      const fallbackNote = fallback ? ` API model unavailable — the local engine drafted this plan: ${llmFallbackReason(fallback)}.` : '';
+      toast(`Fix-all paused for review: ${(result.reviewReasons || []).join(' ')} Open Agent to review the proposal.${fallbackNote}`, fallback ? 'error' : 'info', 11000);
+    } else if (fallback) {
+      toast(llmFallbackToast(fallback, { patches: drafted?.patches?.length || 0 }), 'error', 11000);
     } else {
       toast('No safe source patch was found. The plan is waiting for review in Agent.', 'info', 7000);
     }
@@ -3254,8 +3294,19 @@ async function draftFixes(ids, button = null) {
       setButtonBusy(button, true, 'Drafting…');
       result = await draft();
     }
-    const proposal = result.proposal;
-    toast(`Fix plan drafted: ${plural(proposal.patches?.length || 0, 'patch', 'patches')}. Review it before applying.`, 'success', 6000);
+    const proposal = result.proposal || {};
+    const patches = proposal.patches?.length || 0;
+    const fallback = llmFallbackWarning(proposal);
+    if (fallback) {
+      toast(llmFallbackToast(fallback, { patches }), 'error', 11000);
+    } else if (patches) {
+      toast(`Fix plan drafted: ${plural(patches, 'patch', 'patches')}. Review it before applying.`, 'success', 6000);
+    } else {
+      const hasSource = Boolean(state.detail?.audit?.source_root);
+      toast(hasSource
+        ? 'Fix plan drafted with guidance only: no safe source patch was found. Review it in Agent.'
+        : 'Fix plan drafted with guidance only because this audit has no linked source. Review it in Agent.', 'info', 8000);
+    }
     state.selected.clear();
     closeDrawer();
     await loadAudit(auditId, { silent: true });
@@ -3329,10 +3380,19 @@ async function assignFix(proposalId, button) {
       method: 'POST',
       body: JSON.stringify({ skillIds: agentSkillIds() }),
     });
-    const patches = result.proposal?.patches?.length || 0;
-    toast(patches
-      ? `DAXA prepared ${plural(patches, 'source patch', 'source patches')}. Review them, then apply.`
-      : 'DAXA reviewed the findings. No safe source patch was found; guidance is ready.', patches ? 'success' : 'info', 7000);
+    const proposal = result.proposal || {};
+    const patches = proposal.patches?.length || 0;
+    const fallback = llmFallbackWarning(proposal);
+    const hasSource = Boolean(state.detail?.audit?.source_root);
+    if (fallback) {
+      toast(llmFallbackToast(fallback, { patches }), 'error', 11000);
+    } else if (patches) {
+      toast(`DAXA prepared ${plural(patches, 'source patch', 'source patches')}. Review them, then apply.`, 'success', 7000);
+    } else if (!hasSource) {
+      toast('DAXA returned guidance only because this audit has no linked source. Start a new audit with an upload to enable source patches.', 'info', 10000);
+    } else {
+      toast('DAXA reviewed the findings and found no safe source patch. Guidance is ready for review.', 'info', 8000);
+    }
     await loadAudit(state.detail.audit.id, { silent: true });
     navigate(`#/audit/${state.detail.audit.id}/agent`);
   } catch (error) {
@@ -3896,14 +3956,26 @@ function renderProjectEditor() {
   const root = document.getElementById('overlay-root');
   if (!root || !state.projectEdit) return;
   const edit = state.projectEdit;
+  const remote = REMOTE_BROWSER;
+  const folderField = remote
+    ? `<input class="input mono" id="project-edit-folder" value="${esc(edit.folder)}" aria-describedby="project-edit-folder-hint" readonly><span class="chip soft">managed</span>`
+    : `<input class="input mono" id="project-edit-folder" value="${esc(edit.folder)}" placeholder="C:\\Users\\you\\project" aria-describedby="project-edit-folder-hint"><button class="btn ghost" type="button" data-action="pick-edit-folder">${icon('folder')} Browse</button>`;
+  const folderHint = remote
+    ? (edit.folder
+      ? 'This source folder was created by the uploaded content for this audit. DAXA can propose patches against it after your approval. To replace the source, start a new audit with a browser upload.'
+      : 'Hosted audits only patch uploaded source. Start a new audit with pasted HTML, an HTML file, or an uploaded folder so DAXA can propose source patches.')
+    : 'The folder the agent may read and patch. Leave blank for guidance only.';
+  const uploadAction = remote && !edit.folder
+    ? '<button class="btn" type="button" data-action="project-edit-upload">New upload audit</button>'
+    : '';
   root.innerHTML = `<div class="drawer-backdrop project-edit-backdrop" data-action="project-edit-backdrop">
     <section class="project-edit-modal" role="dialog" aria-modal="true" aria-labelledby="project-edit-title">
       <div class="drawer-head"><div><h2 id="project-edit-title">Edit project</h2></div><button class="icon-button close" type="button" data-action="project-edit-close" aria-label="Close project editor">${icon('close')}</button></div>
       <form class="project-edit-form" data-form="project-edit">
         <div class="field"><label for="project-edit-name">Project name</label><input class="input" id="project-edit-name" value="${esc(edit.name)}"></div>
-        <div class="field"><label for="project-edit-folder">${icon('folder')} Source folder</label><div class="folder-input-row"><input class="input mono" id="project-edit-folder" value="${esc(edit.folder)}" placeholder="C:\\Users\\you\\project"><button class="btn ghost" type="button" data-action="pick-edit-folder">${icon('folder')} Browse</button></div><p class="hint">The folder the agent may read and patch. Leave blank for guidance only.</p></div>
+        <div class="field"><label for="project-edit-folder">${icon('folder')} Source folder</label><div class="folder-input-row">${folderField}</div><p class="hint" id="project-edit-folder-hint">${folderHint}</p></div>
         <div class="project-edit-target">${esc(edit.source)}</div>
-        <div class="row" style="justify-content:flex-end"><button class="btn ghost" type="button" data-action="project-edit-close">Cancel</button><button class="btn accent" type="submit">Save project</button></div>
+        <div class="row" style="justify-content:flex-end">${uploadAction}<button class="btn ghost" type="button" data-action="project-edit-close">Cancel</button><button class="btn accent" type="submit">Save project</button></div>
       </form>
     </section>
   </div>`;
@@ -3914,7 +3986,9 @@ function renderProjectEditor() {
 async function saveProjectEdit(form, button) {
   if (!state.projectEdit) return;
   const name = form.querySelector('#project-edit-name')?.value.trim() || '';
-  const folder = form.querySelector('#project-edit-folder')?.value.trim() || '';
+  const folder = REMOTE_BROWSER
+    ? (state.projectEdit.folder || '')
+    : (form.querySelector('#project-edit-folder')?.value.trim() || '');
   if (!name) { toast('Project name cannot be empty.', 'error'); return; }
   let all = state.audits;
   if (!all) {
@@ -4251,12 +4325,23 @@ document.addEventListener('click', async (event) => {
     closeProjectEditor();
     return;
   }
+  if (action === 'project-edit-upload') {
+    closeProjectEditor();
+    state.form.sourceType = 'html';
+    navigate('#/new');
+    setTimeout(() => (document.getElementById('html-file-picker') || document.getElementById('target-input'))?.focus(), 80);
+    return;
+  }
   if (action === 'edit-project') {
     if (state.projectData) closeProjectData();
     openProjectEditor(actionEl.dataset.id);
     return;
   }
   if (action === 'pick-edit-folder') {
+    if (REMOTE_BROWSER) {
+      toast('Hosted workspaces use browser uploads. Start a new audit with pasted HTML, an HTML file, or an uploaded folder.', 'info', 8000);
+      return;
+    }
     setButtonBusy(actionEl, true, 'Opening…');
     try {
       const path = await pickNativeFolder();

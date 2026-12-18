@@ -11,9 +11,16 @@ const SOURCE_EXTENSIONS = new Set([
 const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '.hg', '.next', '.nuxt', '.cache', '.wcga', 'coverage']);
 const MAX_FILES = 400;
 const MAX_FILE_SIZE = 1_200_000;
-const MAX_TOTAL_SIZE = 7_000_000;
+const MAX_HTML_FILE_SIZE = 32 * 1024 * 1024;
+const MAX_TOTAL_SIZE = 40 * 1024 * 1024;
+const MAX_FLEXIBLE_REGEX_FILE_SIZE = 2 * 1024 * 1024;
+const HTML_EXTENSIONS = new Set(['.html', '.htm']);
 
-export function collectSourceFiles(root, { maxFiles = MAX_FILES } = {}) {
+function sourceFileLimit(ext) {
+  return HTML_EXTENSIONS.has(ext) ? MAX_HTML_FILE_SIZE : MAX_FILE_SIZE;
+}
+
+export function collectSourceFiles(root, { maxFiles = MAX_FILES, readContent = true } = {}) {
   const files = [];
   let total = 0;
   if (!root || !fs.existsSync(root)) return files;
@@ -28,18 +35,25 @@ export function collectSourceFiles(root, { maxFiles = MAX_FILES } = {}) {
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) { queue.push(abs); continue; }
       if (!entry.isFile()) continue;
-      if (!SOURCE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!SOURCE_EXTENSIONS.has(ext)) continue;
       let stat;
       try { stat = fs.statSync(abs); } catch { continue; }
-      if (stat.size > MAX_FILE_SIZE || total + stat.size > MAX_TOTAL_SIZE) continue;
+      if (stat.size > sourceFileLimit(ext) || total + stat.size > MAX_TOTAL_SIZE) continue;
+      const rel = path.relative(root, abs).replaceAll('\\', '/');
+      if (!readContent) {
+        total += stat.size;
+        files.push({ abs, rel, content: '', bytes: stat.size, ext });
+        continue;
+      }
       let content;
       try { content = fs.readFileSync(abs, 'utf8'); } catch { continue; }
       total += content.length;
-      files.push({ abs, rel: path.relative(root, abs).replaceAll('\\', '/'), content, ext: path.extname(entry.name).toLowerCase() });
+      files.push({ abs, rel, content, bytes: content.length, ext });
     }
   }
   return files.sort((a, b) => {
-    const order = (f) => f.ext === '.html' || f.ext === '.htm' ? 0 : f.ext === '.css' ? 1 : 2;
+    const order = (f) => (HTML_EXTENSIONS.has(f.ext) ? 0 : f.ext === '.css' ? 1 : 2);
     return order(a) - order(b) || a.rel.localeCompare(b.rel);
   });
 }
@@ -76,6 +90,10 @@ function findMatch(files, snippet) {
     const regex = flexibleSnippetRegex(candidate);
     if (!regex) continue;
     for (const file of files) {
+      // Exact searches are cheap on multi-megabyte uploads; a whitespace-flexible
+      // regex over a huge single-file HTML document is not. Leave those matches
+      // to the LLM/source-context path instead of blocking the event loop.
+      if (file.content.length > MAX_FLEXIBLE_REGEX_FILE_SIZE) continue;
       const match = regex.exec(file.content);
       if (match) return { file, index: match.index, match: match[0], exact: false };
     }

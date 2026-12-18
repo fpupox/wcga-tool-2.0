@@ -12,6 +12,8 @@ import { getRecipe } from './recipes.js';
 import { searchAda } from './ada-standards.js';
 import { buildSkillPrompt, listAgentSkills, normalizeSkillIds } from './agent-skills.js';
 import { getProjectData, projectKeyForAudit } from './project-store.js';
+import { isFreeOpenRouterModel, isOpenRouterUrl, requestChatCompletion } from './llm-http.js';
+import { buildSourceContext } from './source-excerpts.js';
 import { isPathInside, truncate, uid } from './util.js';
 
 function routeLabel(url) {
@@ -30,10 +32,10 @@ Your job is to propose the smallest safe source change that resolves a specific 
 Rules:
 1. Use native HTML semantics first. Use ARIA only when native HTML cannot express the pattern.
 2. Never propose an overlay, a runtime accessibility widget, or a CSS trick that hides the symptom.
-3. Every patch must be a minimal, exact search/replace inside a source file supplied by the user.
+3. Every patch must be a minimal, exact search/replace inside a source file supplied by the user. When sourceFiles are provided, the patch 'search' field must be copied character-for-character from the shown sourceFiles excerpt, which preserves the original unquoted, minified or JSX formatting. Findings intentionally omit browser-normalized HTML because it uses quoted/normalized syntax that often does not exist in the real source; never reconstruct markup from selectors or descriptions, and never use generated or normalized HTML as 'search'. Large files may be shown as excerpts; the search text still has to match the original source exactly once.
 4. Preserve existing formatting, framework syntax and unrelated code.
 5. Do not invent file paths, APIs, dependencies or design-system components.
-6. If you cannot see enough context to patch safely, return a snippet and a clear explanation instead of a patch.
+6. If you cannot see enough exact source context in sourceFiles to patch safely, return a snippet and a clear explanation instead of a patch. Never reconstruct, normalize or guess source syntax, and never put ellipses ("...") in a search string.
 7. Alt text, labels and error copy must be proposed with a warning that a human must confirm the meaning.
 8. Do not claim that a fix is verified. Verification is performed by re-scanning the rendered page.
 9. Accessibility is about disabled people, not just passing rules. Explain the user impact.
@@ -117,6 +119,8 @@ export function getAgentConfig({ includeSecret = false } = {}) {
     model: env.model || getSetting('agent.model', ''),
   };
   const openCode = provider === 'opencode' ? getOpenCodeService() : null;
+  const openRouter = provider !== 'opencode' && isOpenRouterUrl(config.baseUrl);
+  const freeModel = openRouter && isFreeOpenRouterModel(config.model);
   return {
     mode: config.mode,
     provider,
@@ -124,8 +128,12 @@ export function getAgentConfig({ includeSecret = false } = {}) {
     model: provider === 'opencode' ? 'OpenCode default' : config.model,
     hasApiKey: Boolean(config.apiKey),
     opencodeAvailable: Boolean(openCode?.available),
+    openRouter,
+    freeModel,
     ...(includeSecret ? { apiKey: config.apiKey } : {}),
-    configured: config.mode === 'llm' && (provider === 'opencode' ? Boolean(openCode?.available) : Boolean(config.baseUrl && config.model)),
+    configured: config.mode === 'llm' && (provider === 'opencode'
+      ? Boolean(openCode?.available)
+      : Boolean(config.baseUrl && config.model && (!openRouter || config.apiKey))),
   };
 }
 
@@ -173,56 +181,27 @@ async function openCodeRequest(messages, { jsonMode = true } = {}) {
   return String(content);
 }
 
-async function llmRequest(messages, { temperature = 0.15, jsonMode = true } = {}) {
+async function llmRequest(messages, { temperature = 0.15, jsonMode = true, maxTokens = 4000 } = {}) {
   const config = getAgentConfig({ includeSecret: true });
   if (!config.configured) {
-    throw new Error(config.provider === 'opencode'
-      ? 'OpenCode desktop is not available. Start OpenCode or configure an API model in Agent settings.'
-      : 'Configure an OpenAI-compatible endpoint and model first.');
+    if (config.provider === 'opencode') {
+      throw new Error('OpenCode desktop is not available. Start OpenCode or configure an API model in Agent settings.');
+    }
+    if (config.openRouter && !config.apiKey) {
+      throw new Error('OpenRouter requires an API key. Add your OpenRouter key in Agent settings and test the connection.');
+    }
+    throw new Error('Configure an OpenAI-compatible endpoint and model first.');
   }
   if (config.provider === 'opencode') return openCodeRequest(messages, { jsonMode });
-  const base = config.baseUrl.replace(/\/+$/, '');
-  const url = /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`;
-  const body = {
+  return requestChatCompletion({
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
     model: config.model,
     messages,
     temperature,
-    max_tokens: 4000,
-  };
-  if (jsonMode) body.response_format = { type: 'json_object' };
-  const headers = { 'content-type': 'application/json' };
-  if (config.apiKey) headers.authorization = `Bearer ${config.apiKey}`;
-
-  const run = async (payload) => {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(90000),
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      const error = new Error(`Agent endpoint returned ${response.status}: ${truncate(text, 300)}`);
-      error.status = response.status;
-      throw error;
-    }
-    let json;
-    try { json = JSON.parse(text); } catch { throw new Error('The agent endpoint returned invalid JSON.'); }
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) throw new Error('The agent returned an empty response.');
-    return typeof content === 'string' ? content : JSON.stringify(content);
-  };
-
-  try {
-    return await run(body);
-  } catch (error) {
-    // Some OpenAI-compatible servers do not implement response_format.
-    if (jsonMode && [400, 404, 422].includes(error.status)) {
-      delete body.response_format;
-      return run(body);
-    }
-    throw error;
-  }
+    jsonMode,
+    maxTokens,
+  });
 }
 
 function parseAgentJson(text) {
@@ -248,25 +227,25 @@ function selectedContext(findings, selected) {
     solutionSummary: getRecipe(finding.rule_id, finding).summary,
     instances: (finding.nodes || []).slice(0, 4).map((node) => ({
       selector: node.selector,
-      html: truncate(node.html, 800),
       failure: truncate(node.failure_summary, 500),
     })),
   }));
 }
 
-function sourceContext(sourceRoot, { maxTotal = 90_000, maxFile = 24_000 } = {}) {
-  if (!sourceRoot) return '';
-  const files = collectSourceFiles(sourceRoot);
-  let total = 0;
-  const picked = [];
-  for (const file of files) {
-    if (total > maxTotal) break;
-    if (!['.html', '.htm', '.css', '.scss', '.js', '.jsx', '.ts', '.tsx', '.vue', '.svelte', '.php', '.cshtml'].includes(file.ext)) continue;
-    const content = truncate(file.content, maxFile);
-    total += content.length;
-    picked.push(`--- FILE: ${file.rel} ---\n${content}`);
+function sourceContext(sourceRoot, { maxTotal = 90_000, maxFile = 24_000, findings = [], files = null } = {}) {
+  if (!sourceRoot && !files) return '';
+  const sourceFiles = files || collectSourceFiles(sourceRoot);
+  return buildSourceContext(sourceFiles, { findings, maxTotal, maxFile });
+}
+
+function countOccurrences(text, needle, stopAfter = 2) {
+  let count = 0;
+  let index = text.indexOf(needle);
+  while (index !== -1 && count <= stopAfter) {
+    count += 1;
+    index = text.indexOf(needle, index + needle.length);
   }
-  return picked.join('\n\n');
+  return count;
 }
 
 async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, skillIds = [] }) {
@@ -280,9 +259,11 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
     nodeCount: finding.nodes?.length || 0,
   }));
   const contextConfig = getAgentConfig();
-  const source = sourceContext(sourceRoot, contextConfig.provider === 'opencode'
+  const contextOptions = contextConfig.provider === 'opencode'
     ? { maxTotal: 500_000, maxFile: 250_000 }
-    : {});
+    : {};
+  const sourceFiles = sourceRoot ? collectSourceFiles(sourceRoot) : [];
+  const source = sourceContext(sourceRoot, { ...contextOptions, findings: selected, files: sourceFiles });
   const userPayload = {
     target: audit.source,
     standard: audit.standard,
@@ -290,7 +271,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
     findings: selectedContext(findings, selected),
     ...(source ? { sourceFiles: source } : {}),
     instruction: sourceRoot
-      ? 'Propose exact source patches for the findings you can fix safely. Put uncertain or structural fixes in snippets.'
+      ? 'Propose exact source patches for the findings you can fix safely. Findings omit browser-normalized HTML on purpose: reconstructing normalized markup produces searches that do not exist in real source. Copy patch.search character-for-character from the shown sourceFiles excerpt, which preserves the original unquoted, minified or JSX formatting. Source files may be shown as targeted excerpts; every search string must come from the shown source text and appear exactly once in that file. Search only the exact element/tag shown in sourceFiles; do not rely on selectors alone when the markup is not visible. If an exact safe patch is not visible, put a snippet and guidance in snippets instead of guessing; never use ellipses in search.'
       : 'No source folder is linked. Return snippets and guidance only; do not invent file paths.',
   };
 
@@ -302,8 +283,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
 
   const parsed = parseAgentJson(text);
   const config = getAgentConfig({ includeSecret: true });
-  const files = sourceRoot ? collectSourceFiles(sourceRoot) : [];
-  const fileMap = new Map(files.map((f) => [f.rel, f]));
+  const fileMap = new Map(sourceFiles.map((f) => [f.rel, f]));
   const findingIds = new Set(selected.map((f) => f.id));
   const patches = [];
   const warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : [])];
@@ -322,9 +302,9 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
       warnings.push(`Dropped an empty patch for ${raw.file}.`);
       continue;
     }
-    const count = file.content.split(raw.search).length - 1;
+    const count = countOccurrences(file.content, raw.search);
     if (count !== 1) {
-      warnings.push(`Dropped an ambiguous patch for ${raw.file} (target text appears ${count} times).`);
+      warnings.push(`Dropped an ambiguous patch for ${raw.file} (target text appears ${count > 2 ? 'more than twice' : `${count} time${count === 1 ? '' : 's'}`}).`);
       continue;
     }
     if (!findingIds.has(raw.findingId)) {
@@ -344,6 +324,39 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
       before: raw.search,
       after: raw.replace,
     });
+  }
+
+  // The API model may decline a finding, return invalid searches that are
+  // dropped above, or use a smaller free model. When source is linked, add
+  // deterministic local patches only for findings the validated API patches
+  // did not cover, so Assign still yields reviewable source edits.
+  const coveredFindingIds = new Set(patches.map((patch) => patch.findingId));
+  if (sourceRoot && coveredFindingIds.size < selected.length) {
+    try {
+      const local = buildLocalProposal({
+        audit,
+        findings,
+        pages,
+        selectedFindingIds: selected.map((finding) => finding.id),
+        sourceRoot,
+      });
+      const existingKeys = new Set(patches.map((patch) => `${patch.file}|${patch.search}|${patch.replace}`));
+      let added = 0;
+      for (const patch of local.patches || []) {
+        if (coveredFindingIds.has(patch.findingId)) continue;
+        const key = `${patch.file}|${patch.search}|${patch.replace}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        patches.push(patch);
+        coveredFindingIds.add(patch.findingId);
+        added += 1;
+      }
+      if (added) {
+        warnings.push(`Local deterministic fix engine added ${added} patch${added === 1 ? '' : 'es'} for finding${added === 1 ? '' : 's'} the API model did not safely patch. Review confidence and warnings.`);
+      }
+    } catch (error) {
+      warnings.push(`Local deterministic supplement unavailable: ${truncate(error?.message || String(error), 200)}`);
+    }
   }
 
   const snippets = (Array.isArray(parsed.snippets) ? parsed.snippets.slice(0, 20) : []).map((raw) => ({
@@ -612,9 +625,13 @@ export async function testAgentConnection() {
   const config = getAgentConfig();
   if (config.mode !== 'llm') return { ok: true, mode: 'local', message: 'Local fix engine is ready. No external API is used.' };
   if (!config.configured) {
-    throw new Error(config.provider === 'opencode'
-      ? 'OpenCode desktop is not available. Start OpenCode, then try again.'
-      : 'Add an OpenAI-compatible base URL and model first.');
+    if (config.provider === 'opencode') {
+      throw new Error('OpenCode desktop is not available. Start OpenCode, then try again.');
+    }
+    if (config.openRouter && !config.hasApiKey) {
+      throw new Error('OpenRouter requires an API key. Add your OpenRouter key in Agent settings, save, then try again.');
+    }
+    throw new Error('Add an OpenAI-compatible base URL and model first.');
   }
   const started = Date.now();
   const text = await llmRequest([{ role: 'user', content: 'Reply with the single word OK.' }], { temperature: 0, jsonMode: false });
@@ -623,6 +640,7 @@ export async function testAgentConnection() {
     mode: 'llm',
     provider: config.provider,
     model: config.model,
+    freeModel: Boolean(config.freeModel),
     latencyMs: Date.now() - started,
     reply: truncate(text, 100),
   };
@@ -639,13 +657,19 @@ export async function agentChat(auditId, messages = [], { skillIds = [], mode = 
   const sourceRoot = audit.source_root || null;
   let project = null;
   try { project = getProjectData(auditId); } catch { /* best-effort project snapshots */ }
+  const topRawFindings = findings.filter((f) => f.severity !== 'review').slice(0, 12);
   const source = useLlm && sourceRoot
-    ? sourceContext(sourceRoot, config.provider === 'opencode' ? { maxTotal: 500_000, maxFile: 250_000 } : {})
+    ? sourceContext(sourceRoot, {
+      ...(config.provider === 'opencode' ? { maxTotal: 500_000, maxFile: 250_000 } : {}),
+      findings: topRawFindings,
+    })
     : '';
   if (requestedMode === 'llm' && !config.configured) {
     throw new Error(config.provider === 'opencode'
       ? 'The OpenCode API is not available. Start OpenCode or update the DAXA agent configuration, or switch this conversation to Local.'
-      : 'The API model is not configured. Add an endpoint and model in Agent settings, or switch this conversation to Local.');
+      : config.openRouter && !config.hasApiKey
+        ? 'OpenRouter requires an API key. Add it in Agent settings, or switch this conversation to Local.'
+        : 'The API model is not configured. Add an endpoint and model in Agent settings, or switch this conversation to Local.');
   }
   const skillPrompt = buildSkillPrompt(skillIds);
   const question = String(messages.filter((m) => m.role === 'user').at(-1)?.content || '').slice(0, 4000);
@@ -669,9 +693,7 @@ export async function agentChat(auditId, messages = [], { skillIds = [], mode = 
     linkedSourceFolder: sourceRoot,
     projectFolder: project?.projectFolder || null,
     ...(source ? { sourceFiles: source } : {}),
-    topFindings: findings
-      .filter((f) => f.severity !== 'review')
-      .slice(0, 12)
+    topFindings: topRawFindings
       .map((f) => {
         const page = pageById.get(f.page_id);
         return {
@@ -827,7 +849,7 @@ export function getAgentWorkspace(auditId) {
   const sourceRoot = audit.source_root || null;
   let project = null;
   try { project = getProjectData(auditId); } catch { /* project snapshots are best-effort */ }
-  const sourceFiles = sourceRoot ? collectSourceFiles(sourceRoot, { maxFiles: 250 }) : [];
+  const sourceFiles = sourceRoot ? collectSourceFiles(sourceRoot, { maxFiles: 250, readContent: false }) : [];
   const files = sourceFiles.map((file) => {
     const slash = file.rel.lastIndexOf('/');
     return {
@@ -835,7 +857,7 @@ export function getAgentWorkspace(auditId) {
       name: slash >= 0 ? file.rel.slice(slash + 1) : file.rel,
       dir: slash >= 0 ? file.rel.slice(0, slash) : '.',
       ext: file.ext,
-      bytes: file.content.length,
+      bytes: file.bytes ?? file.content.length,
     };
   });
   const folderCounts = new Map();
