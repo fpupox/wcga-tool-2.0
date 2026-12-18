@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BACKUP_DIR } from './config.js';
 import { getRecipe } from './recipes.js';
-import { escapeAttr, humanize, isPathInside, resolveInside, uid } from './util.js';
+import { escapeAttr, humanize, isPathInside, resolveInside, truncate, uid } from './util.js';
 
 const SOURCE_EXTENSIONS = new Set([
   '.html', '.htm', '.css', '.scss', '.sass', '.less', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx',
@@ -758,6 +758,56 @@ function patchForRule(finding, files, context) {
       ...extra,
     });
   };
+
+  if (finding.rule_id === 'label-content-name-mismatch') {
+    const htmlFile = orderedFiles.find((file) => ['.html', '.htm'].includes(file.ext));
+    if (htmlFile) {
+      for (const node of nodes) {
+        const opening = getOpeningTag(String(node.html || ''));
+        if (!opening) continue;
+        const tagName = opening.tagName;
+        if (!tagName || !/^[a-z][\w-]*$/i.test(tagName)) continue;
+        const sourceAriaLabel = attrValue(opening.tag, 'aria-label');
+        if (!sourceAriaLabel) continue;
+        const wantedClasses = (attrValue(opening.tag, 'class') || '').split(/\s+/).filter(Boolean);
+        const wantedId = attrValue(opening.tag, 'id');
+        const content = htmlFile.content;
+        const re = new RegExp(`<${escapeRegExp(tagName)}\\b`, 'gi');
+        let match;
+        let checked = 0;
+        while ((match = re.exec(content)) && checked < 120) {
+          checked += 1;
+          const info = openingTagInfoAt(content, match.index);
+          if (!info) continue;
+          const tag = info.tag;
+          const ariaLabel = attrValue(tag, 'aria-label');
+          if (!ariaLabel) continue;
+          if (wantedId && attrValue(tag, 'id') !== wantedId) continue;
+          const classes = (attrValue(tag, 'class') || '').split(/\s+/).filter(Boolean);
+          if (wantedClasses.length && !wantedClasses.some((name) => classes.includes(name))) continue;
+          const closeIndex = content.toLowerCase().indexOf(`</${tagName.toLowerCase()}`, info.end);
+          if (closeIndex < 0 || closeIndex - info.end > 20000) continue;
+          const inner = decodeHtmlEntities(content.slice(info.end, closeIndex).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+          if (!inner) continue;
+          const fixedTag = removeAttribute(tag, 'aria-label');
+          if (fixedTag === tag) continue;
+          const search = countTextOccurrences(content, tag) === 1 ? tag : null;
+          if (!search) continue;
+          makePatch(
+            { file: htmlFile, match: search },
+            fixedTag,
+            `Removed aria-label “${truncate(ariaLabel, 80)}” because it did not contain the visible button text. The accessible name now comes from the visible text${inner.length > 80 ? ' and existing hidden description' : ''}.`,
+            'medium',
+            'Confirm the element’s visible text and any sr-only description still name the action clearly after removing aria-label.',
+            { coversNodes: Math.max(1, nodes.length) },
+          );
+          break;
+        }
+      }
+    }
+    if (!patches.length) warnings.push('Could not locate the exact aria-label and visible text in the linked source for this label-in-name finding.');
+    return { patches, warnings };
+  }
 
   if (finding.rule_id === 'image-redundant-alt') {
     const redundant = findRedundantAltMatch(finding, orderedFiles);

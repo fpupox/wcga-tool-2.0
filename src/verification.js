@@ -98,10 +98,28 @@ export function evaluateVerification(proposalId) {
     else resolved.push(target);
   }
 
+  // Treat a rule as pre-existing if it was recorded in the immediate before
+  // audit or any ancestor audit in this verification chain. Scans can differ
+  // on late-loading banners, so finding a rule that the root audit already
+  // reported is not a new regression caused by this patch.
   const beforeViews = new Set(originalFindings.map((finding) => findingViewKey(finding, beforePageById)));
+  const baselineViews = new Set(beforeViews);
+  const seenBaseline = new Set([proposal.audit_id]);
+  let cursor = originalAudit;
+  while (cursor?.verificationOf && !seenBaseline.has(cursor.verificationOf)) {
+    seenBaseline.add(cursor.verificationOf);
+    const ancestor = getAudit(cursor.verificationOf);
+    if (!ancestor) break;
+    const ancestorPages = getPages(ancestor.id);
+    const ancestorPageById = new Map(ancestorPages.map((page) => [page.id, page]));
+    for (const finding of getFindings(ancestor.id)) {
+      baselineViews.add(findingViewKey(finding, ancestorPageById));
+    }
+    cursor = ancestor;
+  }
   const newCritical = afterFindings
     .filter((finding) => ['critical', 'serious'].includes(finding.severity))
-    .filter((finding) => !beforeViews.has(findingViewKey(finding, afterPageById)))
+    .filter((finding) => !baselineViews.has(findingViewKey(finding, afterPageById)))
     .map((finding) => {
       const page = afterPageById.get(finding.page_id);
       return {

@@ -122,6 +122,42 @@ test('color-contrast dedupes viewports, repairs the shared token, and derives pa
   assert.ok(review.required, 'medium-confidence token change still requires explicit review');
 });
 
+test('label-content-name-mismatch removes the contradicting aria-label from the real source markup', () => {
+  const html = `<!doctype html><html><head><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden}</style></head><body>
+<aside class=nfd-us-duties-banner><button type=button class=nfd-us-duties-banner__button aria-controls=nfd-us-duties-modal aria-expanded=false aria-label="Learn more about U.S. duties and tariffs coverage">
+<span class=nfd-us-duties-banner__desktop>U.S. CUSTOMERS: DUTIES &amp; TARIFFS ARE COVERED ON YOUR ORDER — LEARN MORE*</span>
+<span class=sr-only>Learn more about U.S. duties and tariffs coverage</span>
+</button></aside></body></html>`;
+  const sourceRoot = tempSite(html);
+  const findings = ['desktop', 'tablet'].map((viewport) => ({
+    id: `finding_label_${viewport}`,
+    page_id: `page_${viewport}`,
+    rule_id: 'label-content-name-mismatch',
+    severity: 'serious',
+    title: 'Elements must have their visible text as part of their accessible name',
+    nodes: [{
+      selector: '.nfd-us-duties-banner__button',
+      html: '<button type="button" class="nfd-us-duties-banner__button" aria-controls="nfd-us-duties-modal" aria-expanded="false" aria-label="Learn more about U.S. duties and tariffs coverage">',
+    }],
+  }));
+  const proposal = buildLocalProposal({
+    audit: { id: 'audit_test' },
+    findings,
+    pages: pagesFor(['desktop', 'tablet']),
+    selectedFindingIds: findings.map((finding) => finding.id),
+    sourceRoot,
+  });
+  assert.equal(proposal.patches.length, 1);
+  const patch = proposal.patches[0];
+  assert.match(patch.search, /^<button type=button class=nfd-us-duties-banner__button/);
+  assert.match(patch.replace, /^<button type=button class=nfd-us-duties-banner__button/);
+  assert.ok(!patch.replace.includes('aria-label'));
+  assert.deepEqual([...patch.coversFindingIds].sort(), findings.map((finding) => finding.id).sort());
+  const patched = applyPatchText(html, proposal.patches);
+  assert.match(patched, /<span class=sr-only>Learn more about U\.S\. duties and tariffs coverage<\/span>/);
+  assert.match(patched, /LEARN MORE\*<\/span>/);
+});
+
 test('image-redundant-alt empties the duplicate logo alt once across viewports', () => {
   const html = `<!doctype html><html><head><style>
 .header__logo-image{width:120px;height:auto}
