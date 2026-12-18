@@ -1977,7 +1977,8 @@ function renderWorkflowSummary(detail) {
       <li class="${wf.completed ? 'done' : ''}"><span>4</span><div><strong>Mark solved or reverse</strong><small>When every finding is resolved, mark the workflow done. You can still review or reverse changes.</small></div></li>
     </ol>
     <div class="workflow-actions">
-      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Start an audit with uploaded source to patch code'}">Global fix ${icon('spark')}</button>
+      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Global fix needs uploaded HTML or folder source to patch code'}">Global fix ${icon('spark')}</button>
+      ${!hasSource && findings.length ? '<span class="chip soft">Global fix needs uploaded source</span>' : ''}
       <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
       ${active.length ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
       ${drafts.length ? `<button class="chip warning-chip" type="button" data-action="toggle-process">${plural(drafts.length, 'draft plan')} ready · review in process</button>` : ''}
