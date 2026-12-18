@@ -142,6 +142,18 @@ CREATE TABLE IF NOT EXISTS audit_outcomes (
   note TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS finding_solution_history (
+  id TEXT PRIMARY KEY,
+  audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL,
+  user_id TEXT,
+  solution TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'solved',
+  action TEXT NOT NULL DEFAULT 'saved',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_solution_history_audit ON finding_solution_history(audit_id, created_at DESC);
 `);
 
 // Additive migrations for databases created before project names were introduced.
@@ -316,6 +328,21 @@ export function saveFindingSolution({ auditId, findingId, userId = null, solutio
 
 export function deleteFindingSolution(auditId, findingId) {
   db.prepare('DELETE FROM finding_solutions WHERE audit_id = ? AND finding_id = ?').run(auditId, findingId);
+}
+
+export function appendFindingSolutionHistory({
+  auditId, findingId, userId = null, solution = '', status = 'solved', action = 'saved',
+}) {
+  const id = uid('solh');
+  db.prepare(`INSERT INTO finding_solution_history
+    (id, audit_id, finding_id, user_id, solution, status, action, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, auditId, findingId, userId, String(solution || '').slice(0, 8000), status, action, now());
+  return id;
+}
+
+export function getFindingSolutionHistory(auditId) {
+  return db.prepare('SELECT * FROM finding_solution_history WHERE audit_id = ? ORDER BY created_at DESC LIMIT 300').all(auditId);
 }
 
 export function getAuditOutcome(auditId) {

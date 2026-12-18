@@ -6,7 +6,8 @@ import {
   APP_VERSION, AUDIT_DATA_DIR, DATA_DIR, HOST, PORT, PUBLIC_DIR, ROOT,
 } from './config.js';
 import {
-  appendEvent, clearAuditOutcome, createAuditRecord, deleteAuditRecord, deleteFindingSolution, getAudit, getFindings,
+  appendEvent, appendFindingSolutionHistory, clearAuditOutcome, createAuditRecord, deleteAuditRecord,
+  deleteFindingSolution, getAudit, getFindingSolutions, getFindings,
   getManualChecks, getProposal, getSetting, listAudits, markAuditSolved, saveFindingSolution,
   saveManualCheck, setSetting, updateAudit,
 } from './db.js';
@@ -420,14 +421,23 @@ async function handleApi(req, res, url, pathname) {
     const finding = getFindings(audit.id).find((item) => item.id === findingSolutionMatch[2]);
     if (!finding) { sendError(res, 404, 'Finding not found'); return; }
     if (method === 'DELETE') {
+      const previous = getFindingSolutions(audit.id).get(finding.id);
       deleteFindingSolution(audit.id, finding.id);
+      appendFindingSolutionHistory({
+        auditId: audit.id, findingId: finding.id, userId: req.user?.id || null,
+        solution: previous?.solution || '', status: 'cleared', action: 'cleared',
+      });
       appendEvent(audit.id, `Cleared the manual solution for ${finding.rule_id}.`, 'info');
     } else {
       const body = await readJsonBody(req);
-      const solution = String(body.solution || '').trim().slice(0, 8000);
-      if (!solution) { sendError(res, 400, 'Describe the solution before saving it.'); return; }
+      const rawSolution = String(body.solution || '').trim().slice(0, 8000);
+      const solution = rawSolution || 'Marked solved manually.';
       const status = body.status === 'dismissed' ? 'dismissed' : 'solved';
       saveFindingSolution({ auditId: audit.id, findingId: finding.id, userId: req.user?.id || null, solution, status });
+      appendFindingSolutionHistory({
+        auditId: audit.id, findingId: finding.id, userId: req.user?.id || null,
+        solution, status, action: 'saved',
+      });
       appendEvent(audit.id, `Recorded a manual solution for ${finding.rule_id}.`, 'info');
     }
     const refreshed = buildAuditDetail(audit.id);

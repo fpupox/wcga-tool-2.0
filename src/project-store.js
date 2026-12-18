@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AUDIT_DATA_DIR, BACKUP_DIR, PROJECTS_DIR } from './config.js';
 import {
-  appendEvent, getAudit, getAuditOutcome, getFindingSolutions, getFindings, getManualChecks, getPages, getProposals,
-  listAudits, updateAudit,
+  appendEvent, getAudit, getAuditOutcome, getFindingSolutionHistory, getFindingSolutions, getFindings, getManualChecks,
+  getPages, getProposals, listAudits, updateAudit,
 } from './db.js';
 import { slugify } from './util.js';
 import { createZip } from './zip.js';
@@ -402,11 +402,28 @@ export function syncProjectOutputFile(auditId) {
   fs.mkdirSync(outputDir, { recursive: true });
   const outputFile = path.join(outputDir, 'index.html');
   fs.copyFileSync(entry, outputFile);
-  const solutions = [...getFindingSolutions(audit.id).values()].map((row) => ({
+  const solutionsDir = path.join(outputDir, 'solutions');
+  fs.mkdirSync(solutionsDir, { recursive: true });
+  const solutionFiles = [];
+  const solutions = [...getFindingSolutions(audit.id).values()].map((row) => {
+    const safeName = `${slugify(row.finding_id) || 'finding'}-${String(row.status || 'solved')}.txt`;
+    fs.writeFileSync(path.join(solutionsDir, safeName), String(row.solution || ''), 'utf8');
+    solutionFiles.push(`solutions/${safeName}`);
+    return {
+      findingId: row.finding_id,
+      status: row.status,
+      solution: row.solution || '',
+      updatedAt: row.updated_at,
+      file: `solutions/${safeName}`,
+    };
+  });
+  const history = getFindingSolutionHistory(audit.id).map((row) => ({
+    id: row.id,
     findingId: row.finding_id,
+    action: row.action,
     status: row.status,
     solution: row.solution || '',
-    updatedAt: row.updated_at,
+    createdAt: row.created_at,
   }));
   const outcome = getAuditOutcome(audit.id);
   const proposals = getProposals(audit.id)
@@ -428,9 +445,16 @@ export function syncProjectOutputFile(auditId) {
     outputFile: 'index.html',
     auditedSnapshot: `../../audited/${audit.id}/index.html`,
     manualSolutions: solutions,
+    solutionFiles,
+    solutionHistory: history,
     outcome: outcome ? { solvedAt: outcome.solved_at, note: outcome.note || '' } : null,
     changes: proposals,
-    note: 'index.html is the repository-ready page with approved source solutions applied. Manual solutions are listed in this manifest.',
+    note: 'index.html is the repository-ready page with approved source solutions applied. Manual solutions, code snippets and their commit-style history are stored beside it in solutions/ and this manifest.',
+  }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(outputDir, 'history.json'), JSON.stringify({
+    auditId: audit.id,
+    generatedAt: new Date().toISOString(),
+    commits: history,
   }, null, 2), 'utf8');
   return {
     output: `output/${audit.id}/index.html`,

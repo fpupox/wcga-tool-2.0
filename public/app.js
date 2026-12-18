@@ -2205,6 +2205,21 @@ function renderFindingAnswer(findingId) {
   </div>`;
 }
 
+function renderSolutionHistory(finding) {
+  const history = finding.solutionHistory || [];
+  if (!history.length) return '';
+  return `<details class="solver-history">
+    <summary>Solution history <span class="chip soft">${plural(history.length, 'commit')}</span></summary>
+    <ol class="commit-list">${history.slice(0, 12).map((entry) => `<li>
+      <span class="commit-dot" aria-hidden="true"></span>
+      <div>
+        <div class="commit-head"><strong>${entry.action === 'cleared' ? 'Cleared solution' : 'Saved solution'}</strong><span class="chip soft">${esc(entry.status || 'solved')}</span><time>${esc(fmtDate(entry.createdAt))}</time></div>
+        <p>${esc(truncate(entry.solution || 'Marked solved manually.', 220))}</p>
+      </div>
+    </li>`).join('')}</ol>
+  </details>`;
+}
+
 function findingRow(finding) {
   const page = finding.page;
   const selected = state.selected.has(finding.id);
@@ -2240,6 +2255,7 @@ function findingRow(finding) {
       ${(finding.fixStatus || solution) ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
     </div>
     ${solution?.status === 'solved' && !solutionOpen ? `<div class="manual-solution-note"><strong>Manual solution</strong><span>${esc(solution.solution)}</span></div>` : ''}
+    ${!solutionOpen ? renderSolutionHistory(finding) : ''}
     ${solutionOpen ? `<div class="finding-solver">
       <div class="solver-problem">
         <span class="stat-card-label">Problem</span>
@@ -2251,12 +2267,16 @@ function findingRow(finding) {
         <label class="sr-only" for="solution-${esc(finding.id)}">Solution, replacement code or instructions for DAXA</label>
         <textarea class="input" id="solution-${esc(finding.id)}" rows="4" data-solution-input="${esc(finding.id)}" placeholder="Paste the replacement code or describe the solution… or tell DAXA what to change and ask it to resolve the finding.">${esc(state.solutionText || solution?.solution || '')}</textarea>
         <div class="solver-actions">
-          <button class="btn accent small" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
-          <button class="btn small solver-ai-btn" type="button" data-action="ask-ai-finding" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Ask DAXA to propose a fix for this finding' : 'Wait for the audit scan to finish'}">Ask DAXA to resolve ${icon('spark')}</button>
-          ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
-          <button class="btn small ghost" type="button" data-action="close-solution">Close</button>
+          <button class="btn accent solver-save-btn" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
+          <div class="solver-secondary-actions">
+            <button class="btn small solver-ai-btn" type="button" data-action="ask-ai-finding" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Ask DAXA to propose a fix for this finding' : 'Wait for the audit scan to finish'}">Ask DAXA to resolve ${icon('spark')}</button>
+            ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
+            <button class="btn small ghost" type="button" data-action="close-solution">Close</button>
+          </div>
+          <p class="tiny muted solver-save-hint">Saves the solution into the project output file and records a commit-style history entry you can review later.</p>
         </div>
         ${renderFindingAnswer(finding.id)}
+        ${renderSolutionHistory(finding)}
       </div>
     </div>` : ''}
   </article>`;
@@ -4932,11 +4952,19 @@ async function reauditProject(id, button) {
 async function saveSolution(findingId, button) {
   if (state.busy || !state.detail) return;
   const textarea = document.querySelector(`[data-solution-input="${CSS.escape(findingId)}"]`);
-  const solution = String(textarea?.value || state.solutionText || '').trim();
+  let solution = String(textarea?.value || state.solutionText || '').trim();
   if (!solution) {
-    toast('Describe the manual solution or evidence before saving.', 'error', 7000);
-    textarea?.focus();
-    return;
+    const answer = state.findingAnswers?.[findingId]?.proposal;
+    if (answer) {
+      const snippet = answer.snippets?.[0];
+      const patch = answer.patches?.[0];
+      solution = snippet
+        ? [snippet.title, snippet.summary, snippet.code].filter(Boolean).join('\n').trim()
+        : patch
+          ? [patch.explanation || 'Source patch', patch.after || patch.replace || ''].filter(Boolean).join('\n').trim()
+          : String(answer.summary || '').trim();
+    }
+    if (!solution) solution = 'Marked solved manually.';
   }
   state.busy = true;
   setButtonBusy(button, true, 'Saving…');
@@ -4948,7 +4976,7 @@ async function saveSolution(findingId, button) {
     });
     state.solutionDraft = null;
     state.solutionText = '';
-    toast('Manual solution saved. Finding marked solved.', 'success', 6000);
+    toast('Solution saved to the project output file. Finding marked solved and added to history.', 'success', 7000);
     await refreshWorkflowView(auditId);
   } catch (error) {
     toast(error.message, 'error', 8000);

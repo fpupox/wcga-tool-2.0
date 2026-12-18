@@ -1713,3 +1713,22 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
 .solver-answer-snippet p { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
 .solver-answer-note { margin: 0; }
 .solver-ai-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.solver-actions { display: grid; gap: 7px; }
+.solver-save-btn { width: 100%; justify-content: center; }
+.solver-secondary-actions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.solver-save-hint { margin: 0; }
+.solver-history { margin-top: 4px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.finding-row > .solver-history { grid-column: 2 / -1; }
+.solver-history summary { cursor: pointer; font-size: 10.5px; font-weight: 650; color: var(--ink-2); }
+.solver-history summary .chip { margin-left: 5px; font-size: 8.5px; }
+.commit-list { list-style: none; display: grid; gap: 8px; margin: 9px 0 0; padding: 0 0 0 2px; }
+.commit-list li { position: relative; display: flex; gap: 9px; padding-left: 4px; }
+.commit-list li::before { content: ""; position: absolute; left: 7px; top: 13px; bottom: -13px; width: 1px; background: var(--line); }
+.commit-list li:last-child::before { display: none; }
+.commit-dot { flex: none; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); z-index: 1; }
+.commit-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.commit-head strong { font-size: 10.5px; }
+.commit-head .chip { font-size: 8px; }
+.commit-head time { margin-left: auto; color: var(--muted); font: 8.5px/1.2 var(--font-mono); }
+.commit-list p { margin: 3px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; white-space: pre-wrap; }

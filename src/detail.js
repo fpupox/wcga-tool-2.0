@@ -1,5 +1,6 @@
 import {
-  getAudit, getAuditOutcome, getFindingSolutions, getFindings, getManualChecks, getPages, getProposals,
+  getAudit, getAuditOutcome, getFindingSolutionHistory, getFindingSolutions, getFindings, getManualChecks, getPages,
+  getProposals,
 } from './db.js';
 import { getAgentConfig } from './agent.js';
 import { getRecipe } from './recipes.js';
@@ -16,6 +17,18 @@ export function buildAuditDetail(auditId) {
   const proposals = getProposals(auditId);
   const savedChecks = getManualChecks(auditId);
   const solutions = getFindingSolutions(auditId);
+  const solutionHistory = getFindingSolutionHistory(auditId);
+  const solutionHistoryByFinding = new Map();
+  for (const row of solutionHistory) {
+    if (!solutionHistoryByFinding.has(row.finding_id)) solutionHistoryByFinding.set(row.finding_id, []);
+    solutionHistoryByFinding.get(row.finding_id).push({
+      id: row.id,
+      action: row.action || 'saved',
+      status: row.status || 'solved',
+      solution: row.solution || '',
+      createdAt: row.created_at,
+    });
+  }
   const outcome = getAuditOutcome(auditId);
   const pageById = new Map(pages.map((p) => [p.id, p]));
   const summary = audit.summary || {};
@@ -51,6 +64,7 @@ export function buildAuditDetail(auditId) {
         status: solution.status,
         updatedAt: solution.updated_at,
       } : null,
+      solutionHistory: solutionHistoryByFinding.get(finding.id) || [],
       solved: verified || manuallySolved,
       workflowStatus: verified ? 'fixed-verified' : manuallySolved ? 'manual-solved' : (fix?.status || 'open'),
       fixStatus: fix?.status || null,
