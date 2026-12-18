@@ -298,9 +298,10 @@ export async function ensureUrlAuditSnapshot(audit) {
   }
   if (pendingUrlSnapshots.has(audit.id)) return pendingUrlSnapshots.get(audit.id);
   const task = (async () => {
-    let response;
+    let html = '';
+    let fetchError = null;
     try {
-      response = await fetch(audit.source, {
+      const response = await fetch(audit.source, {
         redirect: 'follow',
         headers: {
           accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -308,17 +309,38 @@ export async function ensureUrlAuditSnapshot(audit) {
         },
         signal: AbortSignal.timeout(20000),
       });
+      if (!response.ok) throw new Error(`The page returned HTTP ${response.status} while archiving.`);
+      html = await response.text();
     } catch (error) {
-      appendEvent(audit.id, `Could not archive the audited page locally: ${error?.message || error}`, 'warn');
-      throw error;
+      fetchError = error;
     }
-    if (!response.ok) {
-      const error = new Error(`The page returned HTTP ${response.status} while archiving.`);
-      appendEvent(audit.id, `Could not archive the audited page locally: ${error.message}`, 'warn');
-      throw error;
+    if (!html.trim()) {
+      // Some sites block simple HTTP clients but allow the real Chromium audit
+      // session. Fall back to loading the page with Playwright and archive the
+      // rendered DOM so the project still gets a local editable page file.
+      let browser = null;
+      try {
+        const { launchBrowser, loadPage, newPage } = await import('./browser.js');
+        browser = await launchBrowser({ headless: true });
+        const { context, page } = await newPage(browser, { viewport: { width: 1440, height: 900 } });
+        try {
+          const response = await loadPage(page, audit.source, { waitMs: 120 });
+          const status = response?.status() || 0;
+          if (status === 401 || status === 403) throw new Error(`The page returned HTTP ${status} in Chromium while archiving.`);
+          html = await page.content();
+        } finally {
+          await context.close().catch(() => {});
+        }
+      } catch (browserError) {
+        const message = fetchError?.message || browserError?.message || String(fetchError || browserError);
+        appendEvent(audit.id, `Could not archive the audited page locally: ${message}`, 'warn');
+        throw browserError || fetchError || new Error(message);
+      } finally {
+        await browser?.close().catch(() => {});
+      }
     }
-    const html = await response.text();
-    const root = saveAuditSourceSnapshot(audit.id, html);
+    const markup = /^\s*<!doctype/i.test(html) ? html : `<!DOCTYPE html>\n${html}`;
+    const root = saveAuditSourceSnapshot(audit.id, markup);
     return root;
   })().finally(() => pendingUrlSnapshots.delete(audit.id));
   pendingUrlSnapshots.set(audit.id, task);
