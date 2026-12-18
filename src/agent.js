@@ -977,8 +977,8 @@ export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}
   if (!audit) throw new Error('Audit not found.');
   if (audit.status !== 'complete') throw new Error('Wait for the audit to finish before applying fixes.');
   if (!audit.source_root) throw new Error('Link a local source folder before applying fixes.');
-  const findings = getFindings(auditId).filter((finding) => finding.severity !== 'review' && (finding.nodes?.length || 0) > 0);
-  if (!findings.length) throw new Error('There are no automated findings to apply.');
+  const findings = getFindings(auditId).filter((finding) => (finding.nodes?.length || 0) > 0);
+  if (!findings.length) throw new Error('There are no findings to apply.');
 
   appendEvent(auditId, `DAXA is drafting a fix-all plan for ${findings.length} finding(s).`, 'info');
   const proposal = await draftProposal({

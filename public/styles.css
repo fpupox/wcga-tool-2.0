@@ -1548,3 +1548,7 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
 @media (max-width: 560px) {
   .workflow-steps { grid-template-columns: 1fr; }
 }
+
+.findings-select-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.findings-select-bar .btn { min-height: 30px; padding: 4px 10px; font-size: 11px; }
+.findings-select-bar .tiny { margin-left: 2px; }

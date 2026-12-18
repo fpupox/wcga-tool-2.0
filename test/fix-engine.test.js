@@ -122,6 +122,57 @@ test('color-contrast dedupes viewports, repairs the shared token, and derives pa
   assert.ok(review.required, 'medium-confidence token change still requires explicit review');
 });
 
+test('global local proposal covers review-layer contrast and focus findings too', () => {
+  const html = '<!doctype html><html><head></head><body><a class="link-reversed">MEN</a><shopify-account>Login</shopify-account></body></html>';
+  const sourceRoot = tempSite(html);
+  const findings = [
+    {
+      id: 'finding_review_contrast_desktop', page_id: 'page_desktop', rule_id: 'color-contrast', severity: 'review', layer: 'review',
+      title: 'Elements must meet minimum color contrast ratio thresholds',
+      nodes: [
+        { selector: '.link-reversed', html: '<a class="link-reversed">MEN</a>' },
+        { selector: 'strong', html: '<strong>EARLY ACCESS</strong>' },
+      ],
+    },
+    {
+      id: 'finding_review_contrast_tablet', page_id: 'page_tablet', rule_id: 'color-contrast', severity: 'review', layer: 'review',
+      title: 'Elements must meet minimum color contrast ratio thresholds',
+      nodes: [{ selector: '.link-reversed', html: '<a class="link-reversed">MEN</a>' }],
+    },
+    {
+      id: 'finding_focus', page_id: 'page_desktop', rule_id: 'custom-focus-visible', severity: 'review', layer: 'custom',
+      title: 'Some controls may not show keyboard focus',
+      nodes: [{ selector: 'shopify-account', html: '<shopify-account>Login</shopify-account>' }],
+    },
+  ];
+  const proposal = buildLocalProposal({
+    audit: { id: 'audit_test' },
+    findings,
+    pages: pagesFor(['desktop', 'tablet']),
+    selectedFindingIds: findings.map((finding) => finding.id),
+    sourceRoot,
+  });
+  assert.equal(proposal.patches.length, 2);
+  const contrastPatch = proposal.patches.find((patch) => patch.ruleId === 'color-contrast');
+  assert.ok(contrastPatch);
+  assert.equal(contrastPatch.confidence, 'low');
+  assert.deepEqual([...contrastPatch.coversFindingIds].sort(), ['finding_review_contrast_desktop', 'finding_review_contrast_tablet']);
+  assert.match(contrastPatch.replace, /\.link-reversed \{\s*color: #000000 !important;\s*background-color: #ffffff !important;/);
+  assert.match(contrastPatch.replace, /strong \{\s*color: #000000 !important;/);
+  const focusPatch = proposal.patches.find((patch) => patch.ruleId === 'custom-focus-visible');
+  assert.ok(focusPatch);
+  assert.match(focusPatch.replace, /:focus,\s*:focus-visible \{\s*outline: 3px solid #1a5cff !important;/);
+  const review = proposalReview({
+    targets: proposal.targets,
+    patches: proposal.patches,
+  });
+  assert.equal(review.uncovered, 0);
+  assert.equal(review.partial, 0);
+  const patched = applyPatchText(html, proposal.patches);
+  assert.match(patched, /data-wcga-fix="contrast-review"/);
+  assert.match(patched, /data-wcga-fix="focus-visible"/);
+});
+
 test('label-content-name-mismatch removes the contradicting aria-label from the real source markup', () => {
   const html = `<!doctype html><html><head><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden}</style></head><body>
 <aside class=nfd-us-duties-banner><button type=button class=nfd-us-duties-banner__button aria-controls=nfd-us-duties-modal aria-expanded=false aria-label="Learn more about U.S. duties and tariffs coverage">

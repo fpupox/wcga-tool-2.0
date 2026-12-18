@@ -1050,7 +1050,7 @@ function patchForRule(finding, files, context) {
   }
 
   if (finding.rule_id === 'custom-focus-visible') {
-    const css = `:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {\n  outline: 3px solid #1a5cff;\n  outline-offset: 3px;\n}`;
+    const css = `/* Make keyboard focus visible on native controls, links and custom elements */\n:focus,\n:focus-visible {\n  outline: 3px solid #1a5cff !important;\n  outline-offset: 3px !important;\n}`;
     for (const file of files.filter((f) => ['.html', '.htm'].includes(f.ext)).slice(0, 1)) {
       const block = addStyleBlock(file, css, 'focus-visible');
       if (block) makePatch({ file, match: block.search, index: file.content.indexOf(block.search) }, block.replace, 'Added a high-contrast :focus-visible treatment.', 'medium', 'Check the outline against light, dark and brand-colored surfaces.');
@@ -1090,6 +1090,53 @@ export function buildLocalProposal({ audit, findings, pages, selectedFindingIds,
   const targets = [];
   const seenPatch = new Map();
 
+  // Batch review-layer contrast incompletes across viewports into one
+  // deterministic high-contrast fallback style block. Axe cannot calculate
+  // contrast over transparent headers, gradients or embedded forms; black on
+  // white guarantees 21:1 and is flagged low confidence for visual review.
+  const reviewContrastFindings = selected.filter((finding) => (
+    finding.rule_id === 'color-contrast'
+    && (finding.severity === 'review' || finding.layer === 'review')
+    && (finding.nodes?.length || 0) > 0
+  ));
+  if (files.length && reviewContrastFindings.length) {
+    const htmlFile = files.find((file) => ['.html', '.htm'].includes(file.ext));
+    const selectorSet = new Set();
+    for (const finding of reviewContrastFindings) {
+      for (const node of finding.nodes || []) {
+        const selector = String(node.selector || '').trim();
+        if (selector && !selector.includes('>>>')) selectorSet.add(selector);
+      }
+    }
+    const selectors = [...selectorSet].sort();
+    if (htmlFile && selectors.length) {
+      const css = `/* WCAG review contrast fallback — black text on a white surface guarantees 21:1 contrast for elements axe could not calculate */\n${selectors.map((selector) => `${selector} {\n  color: #000000 !important;\n  background-color: #ffffff !important;\n}`).join('\n')}`;
+      const block = addStyleBlock(htmlFile, css, 'contrast-review');
+      if (block) {
+        const ids = reviewContrastFindings.map((finding) => finding.id);
+        const maxNodes = Math.max(...reviewContrastFindings.map((finding) => finding.nodes?.length || 1));
+        const nextPatch = {
+          id: uid('patch'),
+          findingId: ids[0],
+          ruleId: 'color-contrast',
+          file: htmlFile.rel,
+          search: block.search,
+          replace: block.replace,
+          explanation: `Added a high-contrast black-on-white fallback for ${selectors.length} review-layer contrast element${selectors.length === 1 ? '' : 's'} that axe could not calculate over transparent or image backgrounds.`,
+          confidence: 'low',
+          warning: 'This guarantees contrast but may visibly restyle header, footer or embedded-form elements. Review the before/after and confirm the design.',
+          before: block.search,
+          after: block.replace,
+          pageUrl: pageById.get(reviewContrastFindings[0].page_id)?.url || '',
+          coversFindingIds: ids,
+          coversNodes: maxNodes,
+        };
+        seenPatch.set(`${nextPatch.file}|${nextPatch.search}|${nextPatch.replace}`, nextPatch);
+        patches.push(nextPatch);
+      }
+    }
+  }
+
   for (const finding of selected) {
     const page = pageById.get(finding.page_id);
     const pageUrl = page?.url || '';
@@ -1102,7 +1149,9 @@ export function buildLocalProposal({ audit, findings, pages, selectedFindingIds,
       nodeCount: finding.nodes?.length || 0,
     });
 
-    if (files.length) {
+    const handledByReviewBatch = finding.rule_id === 'color-contrast'
+      && (finding.severity === 'review' || finding.layer === 'review');
+    if (files.length && !handledByReviewBatch) {
       const result = patchForRule(finding, files, {
         title: page?.title || 'Page title',
         lang: 'en',
