@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Create or repair the WCGA admin auth user, then mark its profile as admin.
+ * Create or repair the WCAG admin auth user, then mark its profile as admin.
  *
  * Required environment:
  *   SUPABASE_URL (or VITE_SUPABASE_URL)

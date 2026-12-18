@@ -29,7 +29,7 @@ import { AUDIT_PROFILES, getProfile, getRequirementById } from './profiles.js';
 import { getAdaSection, getAdaStatus, listAdaSections, refreshAdaStandards, searchAda } from './ada-standards.js';
 import { RECIPES, getRecipe } from './recipes.js';
 import {
-  assertPublicHttpUrl, clampNumber, deriveProjectName, mimeType, now, readJsonBody, resolveInside, safeFilename,
+  assertPublicHttpUrl, clampNumber, deriveProjectName, mimeType, now, readJsonBody, readJsonBodyAllowGzip, resolveInside, safeFilename,
   sendError, sendJson, sendText, slugify, uid,
 } from './util.js';
 
@@ -134,7 +134,7 @@ async function handleApi(req, res, url, pathname) {
 
   if (pathname === '/api/health' && method === 'GET') {
     sendJson(res, 200, {
-      ok: true, tool: 'WCGA Tool', version: APP_VERSION, node: process.version,
+      ok: true, tool: 'WCAG Tool', version: APP_VERSION, node: process.version,
       axe: axeVersion, now: now(),
     });
     return;
@@ -169,7 +169,7 @@ async function handleApi(req, res, url, pathname) {
   }
 
   if (pathname === '/api/audits' && method === 'POST') {
-    const body = await readJsonBody(req, 3 * 1024 * 1024);
+    const body = await readJsonBodyAllowGzip(req, { limit: 32 * 1024 * 1024, maxDecompressed: 64 * 1024 * 1024 });
     const created = await createAuditFromRequest(body, req.user?.id || null);
     startAudit(created);
     sendJson(res, 201, { audit: { ...created, options: stripLargeOptions(created.options) }, auditId: created.id });
@@ -218,6 +218,10 @@ async function handleApi(req, res, url, pathname) {
     }
     if (audit.source_type === 'folder' && options.entry) body.entry = options.entry;
     if (audit.source_type === 'url' && options.agentSourceRoot) body.agentSourceRoot = options.agentSourceRoot;
+    if (options.uploaded) {
+      body.uploaded = true;
+      body.originalName = options.originalName || audit.projectName || audit.source;
+    }
     const created = await createAuditFromRequest(body, audit.user_id || req.user?.id || null);
     startAudit(created);
     sendJson(res, 201, { audit: { ...created, options: stripLargeOptions(created.options) }, auditId: created.id });
@@ -672,6 +676,69 @@ function stripLargeOptions(options = {}) {
   return { ...rest, htmlLength: html ? String(html).length : undefined };
 }
 
+const MAX_HTML_BYTES = 25 * 1024 * 1024;
+const MAX_UPLOAD_FILES = 600;
+const MAX_UPLOAD_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_UPLOAD_TOTAL_BYTES = 20 * 1024 * 1024;
+
+function uploadError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function normalizeUploadPath(value) {
+  const raw = String(value || '').replaceAll('\\', '/').replace(/^\.\/+/, '');
+  if (!raw || raw.includes('\0') || raw.length > 400 || raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) {
+    throw uploadError('Invalid uploaded file path.');
+  }
+  const normalized = path.posix.normalize(raw);
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.includes('/../')) {
+    throw uploadError('Invalid uploaded file path.');
+  }
+  return normalized;
+}
+
+function decodeUploadedFolderFiles(body) {
+  if (!Array.isArray(body.files) || !body.files.length) throw uploadError('The uploaded folder is empty.');
+  if (body.files.length > MAX_UPLOAD_FILES) {
+    throw uploadError(`The uploaded folder contains too many files (${MAX_UPLOAD_FILES} limit).`, 413);
+  }
+  const seen = new Set();
+  const files = [];
+  let total = 0;
+  for (const item of body.files) {
+    const rel = normalizeUploadPath(item?.path);
+    if (seen.has(rel)) continue;
+    const data = typeof item?.data === 'string' ? item.data : '';
+    if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+      throw uploadError(`Invalid file content for ${rel}.`);
+    }
+    const buffer = Buffer.from(data, 'base64');
+    if (buffer.length > MAX_UPLOAD_FILE_BYTES) {
+      throw uploadError(`The uploaded file ${rel} is too large (${MAX_UPLOAD_FILE_BYTES / (1024 * 1024)} MB limit).`, 413);
+    }
+    total += buffer.length;
+    if (total > MAX_UPLOAD_TOTAL_BYTES) {
+      throw uploadError(`The uploaded folder is too large (${MAX_UPLOAD_TOTAL_BYTES / (1024 * 1024)} MB limit).`, 413);
+    }
+    seen.add(rel);
+    files.push({ rel, buffer });
+  }
+  return files;
+}
+
+function findUploadedEntry(files) {
+  const html = files
+    .map((file) => file.rel)
+    .filter((rel) => /\.html?$/i.test(rel));
+  if (!html.length) return null;
+  const rootIndex = html.find((rel) => rel.toLowerCase() === 'index.html')
+    || html.find((rel) => rel.toLowerCase() === 'index.htm');
+  if (rootIndex) return rootIndex;
+  return html.sort((a, b) => (a.split('/').length - b.split('/').length) || a.localeCompare(b))[0];
+}
+
 async function createAuditFromRequest(body, userId = null) {
   const sourceType = String(body.sourceType || '').toLowerCase();
   const profile = getProfile(String(body.profile || body.standard || 'wcag22aa'), String(body.standard || 'wcag22aa'));
@@ -711,18 +778,43 @@ async function createAuditFromRequest(body, userId = null) {
       options.agentSourceRoot = root;
     }
   } else if (sourceType === 'folder') {
-    source = path.resolve(String(body.target || '').trim());
-    if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) {
-      throw withStatus(new Error('That folder does not exist on this machine.'), 400);
-    }
-    sourceRoot = source;
-    if (body.entry) {
-      const entry = String(body.entry).trim();
-      const abs = path.resolve(source, entry);
-      if (!abs.startsWith(source + path.sep) || !fs.existsSync(abs)) {
-        throw withStatus(new Error('The entry file does not exist inside that folder.'), 400);
+    const uploaded = Array.isArray(body.files) ? decodeUploadedFolderFiles(body) : null;
+    if (uploaded) {
+      const entry = findUploadedEntry(uploaded);
+      if (!entry) throw uploadError('The uploaded folder does not contain an index.html or other HTML file to audit.');
+      sourceRoot = path.join(AUDIT_DATA_DIR, id, 'source');
+      try {
+        fs.mkdirSync(sourceRoot, { recursive: true });
+        for (const file of uploaded) {
+          const absolute = resolveInside(sourceRoot, ...file.rel.split('/'));
+          fs.mkdirSync(path.dirname(absolute), { recursive: true });
+          fs.writeFileSync(absolute, file.buffer);
+        }
+      } catch (error) {
+        try { fs.rmSync(path.join(AUDIT_DATA_DIR, id), { recursive: true, force: true }); } catch { /* best effort */ }
+        throw error;
       }
-      options.entry = entry;
+      source = sourceRoot;
+      options = {
+        ...options,
+        entry,
+        uploaded: true,
+        originalName: String(body.originalName || body.projectName || 'Uploaded folder').slice(0, 160),
+      };
+    } else {
+      source = path.resolve(String(body.target || '').trim());
+      if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) {
+        throw withStatus(new Error('That folder does not exist on this machine.'), 400);
+      }
+      sourceRoot = source;
+      if (body.entry) {
+        const entry = String(body.entry).trim();
+        const abs = path.resolve(source, entry);
+        if (!abs.startsWith(source + path.sep) || !fs.existsSync(abs)) {
+          throw withStatus(new Error('The entry file does not exist inside that folder.'), 400);
+        }
+        options.entry = entry;
+      }
     }
   } else if (sourceType === 'file') {
     source = path.resolve(String(body.target || '').trim());
@@ -737,12 +829,32 @@ async function createAuditFromRequest(body, userId = null) {
   } else {
     const html = String(body.target || body.html || '');
     if (!html.trim()) throw withStatus(new Error('Paste some HTML first.'), 400);
-    if (html.length > 2_000_000) throw withStatus(new Error('The pasted HTML is too large (2 MB limit).'), 413);
+    if (Buffer.byteLength(html, 'utf8') > MAX_HTML_BYTES) {
+      throw withStatus(new Error(`The HTML file is too large (${MAX_HTML_BYTES / (1024 * 1024)} MB limit).`), 413);
+    }
     source = 'Pasted HTML';
     sourceRoot = path.join(AUDIT_DATA_DIR, id, 'source');
     fs.mkdirSync(sourceRoot, { recursive: true });
     fs.writeFileSync(path.join(sourceRoot, 'index.html'), html, 'utf8');
-    options = { ...options, entry: 'index.html', pasted: true, html, projectKey: body.projectKey ? String(body.projectKey).slice(0, 80) : uid('proj') };
+    options = {
+      ...options,
+      entry: 'index.html',
+      pasted: true,
+      htmlLength: Buffer.byteLength(html, 'utf8'),
+      projectKey: body.projectKey ? String(body.projectKey).slice(0, 80) : uid('proj'),
+      ...(body.uploaded === true ? {
+        uploaded: true,
+        originalName: String(body.originalName || body.projectName || 'Uploaded HTML').slice(0, 160),
+      } : {}),
+    };
+  }
+
+  if (body.uploaded === true && !options.uploaded) {
+    options = {
+      ...options,
+      uploaded: true,
+      originalName: String(body.originalName || deriveProjectName(sourceType, source)).slice(0, 160),
+    };
   }
 
   const audit = createAuditRecord({
@@ -813,7 +925,7 @@ function servePublic(req, res, pathname) {
     // Support the app's hash router; unknown paths get the shell.
     file = path.join(PUBLIC_DIR, 'index.html');
     if (!fs.existsSync(file)) {
-      sendText(res, 404, 'WCGA Tool UI is not installed. Run npm start from the project folder.');
+      sendText(res, 404, 'WCAG Tool UI is not installed. Run npm start from the project folder.');
       return;
     }
   }
@@ -838,7 +950,7 @@ function sendBuffer(res, status, buffer, contentType, filename) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n  WCGA Tool  ·  http://${HOST}:${PORT}\n  Local accessibility audit workbench. Press Ctrl+C to stop.\n`);
+  console.log(`\n  WCAG Tool  ·  http://${HOST}:${PORT}\n  Local accessibility audit workbench. Press Ctrl+C to stop.\n`);
   setTimeout(() => {
     try { syncAllProjects(); } catch { /* project backfill is best-effort */ }
   }, 750);

@@ -274,7 +274,7 @@ async function fetchFromOfficialSource() {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
       deviceScaleFactor: 1,
-      userAgent: 'WCGA-Tool/0.1 ADA Standards local reference importer',
+      userAgent: 'WCAG-Tool/0.1 ADA Standards local reference importer',
     });
     const page = await context.newPage();
     const response = await page.goto(ADA_SOURCE_URL, { waitUntil: 'domcontentloaded', timeout: 90000 });

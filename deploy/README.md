@@ -1,9 +1,9 @@
-# WCGA Tool 2.0 cloud deployment
+# WCAG Tool 2.0 cloud deployment
 
 ## Live endpoints
 
 - **Functional app (Oracle + Caddy HTTPS):** https://150-136-123-209.sslip.io
-- **Vercel frontend:** https://wcga-tool.vercel.app — proxies `/api/*` and `/evidence/*` to the Oracle API.
+- **Vercel frontend:** https://wcag-audit-daxsoft.vercel.app — proxies `/api/*` and `/evidence/*` to the Oracle API. Legacy alias: https://wcga-tool.vercel.app. (The exact name `wcag-audit.vercel.app` is owned by another Vercel team, so the project uses the DAX team subdomain.)
 - **VM:** Oracle Cloud Always Free `VM.Standard.E2.1.Micro` (Ubuntu 24.04, AD-3, 1 GB RAM + 2 GB swap), public IP `150.136.123.209`.
 - **SSH:** `ubuntu@150.136.123.209` with the generated key pair.
 

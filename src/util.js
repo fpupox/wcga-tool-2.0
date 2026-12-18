@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -46,7 +47,7 @@ export function humanize(value = '') {
 
 export function deriveProjectName(sourceType, source = '') {
   const smart = (value) => humanize(value)
-    .replace(/\bWcga\b/g, 'WCGA')
+    .replace(/\bWcga\b/g, 'WCAG')
     .replace(/\bWcag\b/g, 'WCAG')
     .replace(/\bAda\b/g, 'ADA');
   const raw = String(source || '').trim();
@@ -158,21 +159,66 @@ export function sendError(res, status, message, details = undefined) {
   sendJson(res, status, { error: message, ...(details ? { details } : {}) });
 }
 
-export async function readJsonBody(req, limit = 2 * 1024 * 1024) {
+async function readBodyBytes(req, limit) {
   const chunks = [];
   let size = 0;
+  let tooLarge = false;
   for await (const chunk of req) {
     size += chunk.length;
     if (size > limit) {
-      const err = new Error('Request body is too large');
-      err.statusCode = 413;
+      tooLarge = true;
+      chunks.length = 0;
+      continue;
+    }
+    if (!tooLarge) chunks.push(chunk);
+  }
+  if (tooLarge) {
+    const err = new Error('Request body is too large');
+    err.statusCode = 413;
+    throw err;
+  }
+  return chunks.length ? Buffer.concat(chunks) : Buffer.alloc(0);
+}
+
+export async function readJsonBody(req, limit = 2 * 1024 * 1024) {
+  const buffer = await readBodyBytes(req, limit);
+  if (!buffer.length) return {};
+  try {
+    return JSON.parse(buffer.toString('utf8'));
+  } catch {
+    const err = new Error('Invalid JSON body');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+/**
+ * Reads a JSON request body that may have been gzip-compressed by the browser
+ * and sent with `x-wcga-json-encoding: gzip` or `content-encoding: gzip`.
+ * Large HTML/folder uploads use this so the request stays well below proxy
+ * body limits while still enforcing raw and decompressed size caps.
+ */
+export async function readJsonBodyAllowGzip(req, { limit = 32 * 1024 * 1024, maxDecompressed = 64 * 1024 * 1024 } = {}) {
+  const raw = await readBodyBytes(req, limit);
+  if (!raw.length) return {};
+  const encoding = String(req.headers['x-wcga-json-encoding'] || req.headers['content-encoding'] || '').trim().toLowerCase();
+  let buffer = raw;
+  if (encoding === 'gzip') {
+    try {
+      buffer = zlib.gunzipSync(raw, { maxOutputLength: maxDecompressed });
+    } catch (error) {
+      const tooLarge = error?.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength|buffer length/i.test(String(error?.message || ''));
+      const err = new Error(tooLarge ? 'Request body is too large' : 'Invalid compressed request body');
+      err.statusCode = tooLarge ? 413 : 400;
       throw err;
     }
-    chunks.push(chunk);
+  } else if (encoding && encoding !== 'identity') {
+    const err = new Error('Unsupported request body encoding');
+    err.statusCode = 415;
+    throw err;
   }
-  if (!chunks.length) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(buffer.toString('utf8'));
   } catch {
     const err = new Error('Invalid JSON body');
     err.statusCode = 400;

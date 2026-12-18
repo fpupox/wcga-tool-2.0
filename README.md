@@ -1,8 +1,8 @@
-# WCGA Tool 2.0
+# WCAG Tool 2.0
 
 **A local-first accessibility remediation workbench for websites and web apps.**
 
-WCGA Tool renders a page in a real browser, audits it against ADA-relevant WCAG 2.2 AA
+WCAG Tool renders a page in a real browser, audits it against ADA-relevant WCAG 2.2 AA
 criteria (with a WCAG 2.1 AA baseline), explains every finding, and connects each one to a
 concrete fix. Its agent can draft a source patch, apply it only after human approval, and
 then re-render and re-scan the local target to verify what changed.
@@ -12,9 +12,9 @@ It is deliberately **not** an overlay, a score dashboard, or a compliance certif
 > **Version 2.0:** this folder is the unified workspace release. The earlier single-page-per-area
 > build is preserved in `../wcga-tool` (v0.1.0) with its own data snapshot.
 
-> **Naming note:** “WCGA” is interpreted here as **WCAG** (Web Content Accessibility
-> Guidelines). If it is a different acronym, only the branding changes; the scope below
-> still applies.
+> **Naming:** “WCAG” stands for **Web Content Accessibility Guidelines**. The visible product
+> brand is **WCAG Tool**; repository paths, package names and environment variables keep
+> their historical `wcga` identifiers for compatibility.
 
 ---
 
@@ -87,7 +87,7 @@ selected but unavailable, the audit continues and records the reason in its even
 ### Run
 
 ```powershell
-cd wcga-tool
+cd wcga-tool-2.0
 npm install
 npm start
 ```

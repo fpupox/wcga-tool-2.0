@@ -2,12 +2,12 @@
 
 ## 1. One-liner
 
-**WCGA Tool is a local-first accessibility and UX audit workbench.** It screens any website —
+**WCAG Tool is a local-first accessibility and UX audit workbench.** It screens any website —
 live or local — against WCAG 2.2 AA, turns raw scanner output into a prioritized, plain-language
 list of problems and solutions, and provides an agent with UX/UI skills that can fix the source
 and prove the fix worked.
 
-Working name: **WCGA Tool** · descriptor: *Accessibility & UX audit workbench*
+Working name: **WCAG Tool** · descriptor: *Accessibility & UX audit workbench*
 
 ---
 
@@ -41,7 +41,7 @@ one-off score.
 
 ### The gap this product fills
 
-| Gap | WCGA Tool response |
+| Gap | WCAG Tool response |
 |---|---|
 | Live-only scanners | Local folder, single HTML file, dev server, or live URL |
 | Findings without fixes | Recipe for every rule + agent-generated diff |
@@ -52,14 +52,11 @@ one-off score.
 
 ---
 
-## 3. Assumption and naming
+## 3. Naming
 
-"WCGA" is treated as **WCAG — Web Content Accessibility Guidelines**. This is the only reading
-that makes the requested features (screening, audit summary, remediation bot) coherent.
-
-If WCGA is a different acronym (company, client, methodology), the product definition is
-unaffected: it is still a WCAG 2.2 AA audit and remediation workbench. Only branding and copy
-change.
+WCAG stands for **Web Content Accessibility Guidelines**. The visible product brand is
+**WCAG Tool**; repository paths, package names, and environment variables keep their
+historical `wcga` identifiers so existing installations and deployments keep working.
 
 ---
 
@@ -303,7 +300,7 @@ should not be driven by applying unverified diffs.
 
 Recommended defaults are in bold; none block Phase 0.
 
-1. **Acronym:** is WCGA = WCAG? (**yes**)
+1. **Visible brand:** “WCAG Tool”? (**yes**)
 2. **Local input:** folder path on this machine (**yes**), ZIP upload (later), or both?
 3. **Model provider:** OpenAI-compatible endpoint, Anthropic, DeepSeek, Ollama/local?
    (**OpenAI-compatible + Ollama fallback**)

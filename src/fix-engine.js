@@ -383,7 +383,7 @@ function patchForRule(finding, files, context) {
     if (selectors.length) {
       const html = orderedFiles.find((file) => ['.html', '.htm'].includes(file.ext));
       if (html) {
-        const css = `/* WCGA contrast review — verify against the rendered background */\n${selectors.map((selector) => `${selector} {\n  color: #1f2937;\n}`).join('\n')}`;
+        const css = `/* WCAG contrast review — verify against the rendered background */\n${selectors.map((selector) => `${selector} {\n  color: #1f2937;\n}`).join('\n')}`;
         const block = addStyleBlock(html, css, `contrast-${finding.id}`);
         if (block) {
           makePatch(

@@ -1,4 +1,4 @@
-/* WCGA Tool — local-first accessibility audit workbench */
+/* WCAG Tool — local-first accessibility audit workbench */
 
 const SCAN_SCOPE_KEY = 'wcga.scanScope';
 
@@ -23,6 +23,20 @@ const WCGA_CONFIG = window.WCGA_CONFIG || {};
 const SUPABASE_URL = String(WCGA_CONFIG.supabaseUrl || '').replace(/\/+$/, '');
 const SUPABASE_KEY = String(WCGA_CONFIG.supabaseKey || '');
 const SUPABASE_READY = Boolean(SUPABASE_URL && SUPABASE_KEY);
+// Localhost servers can use server-side path pickers and patch local source
+// folders. A remote-hosted deployment receives browser uploads instead.
+const REMOTE_BROWSER = !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname || '');
+const MAX_HTML_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_FOLDER_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_FOLDER_UPLOAD_FILES = 600;
+const MAX_FOLDER_FILE_BYTES = 12 * 1024 * 1024;
+
+function formatFileSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 async function supabaseRequest(path, { method = 'GET', body, token, headers = {} } = {}) {
   if (!SUPABASE_READY) throw new Error('Supabase is not configured for this build.');
@@ -190,6 +204,8 @@ const state = {
     headed: false,
     agentSourceRoot: '',
     entry: '',
+    htmlUpload: null,
+    folderUpload: null,
   },
 };
 
@@ -470,6 +486,10 @@ const fmtTime = (ts) => new Date(ts).toLocaleTimeString('en-US', { hour: 'numeri
 
 function sourceLabel(audit) {
   if (!audit) return 'Audit';
+  if (audit.options?.uploaded) {
+    if (audit.source_type === 'html') return 'Uploaded HTML';
+    if (audit.source_type === 'folder') return 'Uploaded folder';
+  }
   if (audit.source_type === 'html') return 'Pasted HTML';
   if (audit.source_type === 'url') return 'Live URL';
   return audit.source_type === 'folder' ? 'Local folder' : 'Local HTML file';
@@ -489,6 +509,7 @@ function shortTarget(audit) {
 
 function fullTarget(audit) {
   if (!audit) return '';
+  if (audit.options?.originalName) return audit.options.originalName;
   return audit.source_type === 'html' ? 'Pasted HTML' : audit.source;
 }
 
@@ -1182,7 +1203,7 @@ function humanizeTitle(value = '') {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\w/, (char) => char.toUpperCase())
-    .replace(/\bWcga\b/g, 'WCGA')
+    .replace(/\bWcga\b/g, 'WCAG')
     .replace(/\bWcag\b/g, 'WCAG')
     .replace(/\bAda\b/g, 'ADA');
 }
@@ -1243,7 +1264,7 @@ function renderPublicHeader({ signedIn = false } = {}) {
   return `<header class="landing-nav">
     <a class="landing-brand" href="#/">
       <span class="brand-mark daxatech-mark" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span>
-      <span><strong>WCGA</strong><small>Accessibility workbench</small></span>
+      <span><strong>WCAG</strong><small>Accessibility workbench</small></span>
     </a>
     <nav class="landing-nav-links" aria-label="Public navigation">
       <button type="button" data-action="scroll-landing" data-target="landing-product">Product</button>
@@ -1308,7 +1329,7 @@ function renderLanding() {
 
     <section class="landing-who" id="landing-who" aria-labelledby="landing-who-title">
       <div><h2 id="landing-who-title">A small workbench for teams who care about the finish line.</h2></div>
-      <div><p>WCGA is an independent accessibility tool for practitioners, designers, developers and content teams. We focus on the part that usually gets lost between a scan and a shipped release: a change that can be reviewed, tested and verified.</p><p>We do not sell a compliance badge. We give you evidence, a solution and a safer route to the fix.</p><a class="btn" href="#/login">Enter the workbench ${icon('arrow')}</a></div>
+      <div><p>WCAG Tool is an independent accessibility tool for practitioners, designers, developers and content teams. We focus on the part that usually gets lost between a scan and a shipped release: a change that can be reviewed, tested and verified.</p><p>We do not sell a compliance badge. We give you evidence, a solution and a safer route to the fix.</p><a class="btn" href="#/login">Enter the workbench ${icon('arrow')}</a></div>
     </section>
 
     <section class="landing-method" aria-labelledby="landing-method-title">
@@ -1319,7 +1340,7 @@ function renderLanding() {
     <footer class="landing-footer">
       <a class="landing-brand" href="#/">
         <span class="brand-mark daxatech-mark" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span>
-        <span><strong>WCGA</strong><small>by DaxaTech</small></span>
+        <span><strong>WCAG</strong><small>by DaxaTech</small></span>
       </a>
       <p>Local-first. No overlays. No telemetry. Audit data stays in your project folder.</p>
       <div class="landing-footer-company">
@@ -1357,7 +1378,7 @@ function renderLogin() {
       : `<div class="field"><label for="auth-code">Verification code</label><input class="input mono" id="auth-code" name="code" type="text" data-auth-field autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" value="${esc(draft.code)}" required></div>
          <div class="auth-code-note"><strong>Mock code: 123456</strong><span>No SMS is sent in this local preview.</span></div>`;
   return `<div class="public-page login-page">
-    <div class="login-top"><a class="landing-brand" href="#/"><span class="brand-mark daxatech-mark" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span><span><strong>WCGA</strong><small>Accessibility workbench</small></span></a><a class="btn ghost small" href="#/">Back to site</a></div>
+    <div class="login-top"><a class="landing-brand" href="#/"><span class="brand-mark daxatech-mark" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span><span><strong>WCAG</strong><small>Accessibility workbench</small></span></a><a class="btn ghost small" href="#/">Back to site</a></div>
     <div class="login-card auth-card">
       <h1>${signedIn ? 'Welcome back.' : mode === 'signup' ? 'Create your workspace.' : 'Welcome back.'}</h1>
       <p>${signedIn ? 'Your projects, evidence and fix history are ready.' : mode === 'signup' ? 'Create your workspace with a real email address.' : 'Sign in with your email address to open your workspace.'}</p>
@@ -1386,17 +1407,32 @@ function renderLogin() {
 
 function renderProjectForm() {
   const form = state.form;
+  const remote = REMOTE_BROWSER;
   const projectCount = (state.audits || []).filter((audit) => !audit.verificationOf).length;
   const open = state.projectFormOpen || state.route.focusForm || projectCount === 0;
   const targetValue = form.targets[form.sourceType] || '';
+  const htmlUpload = form.htmlUpload;
+  const folderUpload = form.folderUpload;
   const targetPlaceholder = form.sourceType === 'url' ? 'https://example.com'
     : form.sourceType === 'folder' ? 'C:\\Users\\you\\project\\build'
       : form.sourceType === 'file' ? 'C:\\Users\\you\\project\\index.html'
         : '<main><h1>Hello</h1></main>';
   const targetHint = form.sourceType === 'url' ? 'Public http(s) URL. Private and loopback hosts are rejected.'
-    : form.sourceType === 'folder' ? 'Choose the project folder. It is served on an ephemeral localhost port with its index or configured entry.'
-      : form.sourceType === 'file' ? 'The file’s folder is served locally. The agent can patch after approval.'
+    : form.sourceType === 'folder'
+      ? (remote ? 'Choose a folder from this computer. Its files are uploaded to the audit workspace.' : 'Choose the project folder. It is served on an ephemeral localhost port with its index or configured entry.')
+      : form.sourceType === 'file'
+        ? (remote ? 'Choose an HTML file from this computer. It is uploaded to the audit workspace and can be patched after approval.' : 'The file’s folder is served locally. The agent can patch after approval.')
         : 'Pasted markup is saved into a local project folder.';
+  const previewSource = htmlUpload && (form.sourceType === 'html' || (remote && form.sourceType === 'file'))
+    ? htmlUpload.name
+    : folderUpload && form.sourceType === 'folder'
+      ? folderUpload.name
+      : targetValue;
+  const previewName = deriveProjectNameClient(form.sourceType === 'html' && htmlUpload ? 'file' : form.sourceType, previewSource);
+  const usesPicker = (form.sourceType === 'folder' && (remote || !form.folderManual))
+    || (remote && form.sourceType === 'file')
+    || (form.sourceType === 'html' && Boolean(htmlUpload));
+  const labelAttr = usesPicker ? 'id="target-label"' : 'for="target-input"';
   const folderPickerField = `<button class="folder-select" id="folder-picker" type="button" data-action="pick-folder" aria-labelledby="target-label" aria-describedby="target-hint">
     <span class="folder-select-icon" aria-hidden="true">${icon('folder')}</span>
     <span class="folder-select-copy"><strong>${targetValue ? esc(targetValue) : 'Choose a folder from this computer'}</strong><small>${targetValue ? 'Click to choose a different folder.' : 'Opens the system folder picker.'}</small></span>
@@ -1405,6 +1441,27 @@ function renderProjectForm() {
   <button class="folder-manual-link" type="button" data-action="manual-folder">Type a path instead</button>`;
   const folderManualField = `<input class="input mono" id="target-input" type="text" value="${esc(targetValue)}" placeholder="${esc(targetPlaceholder)}" autocomplete="off" spellcheck="false">
     <button class="folder-manual-link" type="button" data-action="browse-folder">Use the folder picker</button>`;
+  const folderUploadField = `<input type="file" id="folder-upload-input" webkitdirectory multiple hidden>
+  <button class="folder-select" id="folder-upload-picker" type="button" data-action="choose-folder-upload" aria-labelledby="target-label" aria-describedby="target-hint">
+    <span class="folder-select-icon" aria-hidden="true">${icon('folder')}</span>
+    <span class="folder-select-copy"><strong>${folderUpload ? `${esc(folderUpload.name)} · ${folderUpload.files.length} ${folderUpload.files.length === 1 ? 'file' : 'files'}` : 'Choose a folder from this computer'}</strong><small>${folderUpload ? `${formatFileSize(folderUpload.totalBytes)} · entry: ${esc(folderUpload.entry)} · click to choose a different folder` : 'Opens the browser folder picker. No server-side dialog is needed.'}</small></span>
+    <span class="folder-select-chevron" aria-hidden="true">${icon('chevron')}</span>
+  </button>`;
+  const htmlUploadField = `<input type="file" id="html-file-input" accept=".html,.htm,text/html" hidden>
+  <button class="folder-select" id="html-file-picker" type="button" data-action="choose-html-file" aria-labelledby="target-label" aria-describedby="target-hint">
+    <span class="folder-select-icon" aria-hidden="true">${icon('file')}</span>
+    <span class="folder-select-copy"><strong>${htmlUpload ? `${esc(htmlUpload.name)} · ${formatFileSize(htmlUpload.size)}` : 'Choose an HTML file'}</strong><small>${htmlUpload ? 'Click to choose a different HTML file.' : 'Opens your browser file picker. The file is uploaded with the audit.'}</small></span>
+    <span class="folder-select-chevron" aria-hidden="true">${icon('chevron')}</span>
+  </button>${htmlUpload ? '<button class="folder-manual-link" type="button" data-action="clear-html-upload">Remove file</button>' : ''}`;
+  const targetField = form.sourceType === 'folder'
+    ? (remote ? folderUploadField : (form.folderManual ? folderManualField : folderPickerField))
+    : form.sourceType === 'file' && remote
+      ? htmlUploadField
+      : form.sourceType === 'html' && htmlUpload
+        ? `${htmlUploadField}<button class="folder-manual-link" type="button" data-action="clear-html-upload">Paste HTML instead</button>`
+        : form.sourceType === 'html'
+          ? `<textarea class="textarea" id="target-input" rows="4" placeholder="${esc(targetPlaceholder)}" spellcheck="false">${esc(targetValue)}</textarea>`
+          : `<input class="input ${form.sourceType === 'url' ? '' : 'mono'}" id="target-input" type="text" value="${esc(targetValue)}" placeholder="${esc(targetPlaceholder)}" autocomplete="off" spellcheck="false">`;
   return `<details class="project-create" ${open ? 'open' : ''}>
     <summary><span>Start a new audit</span><span class="chip soft">Select a source</span></summary>
     <form class="project-form" data-form="new-audit" novalidate>
@@ -1415,8 +1472,8 @@ function renderProjectForm() {
         </div>
       </div>
       <div class="field">
-        <div class="label-row"><label ${form.sourceType === 'folder' && !form.folderManual ? 'id="target-label"' : 'for="target-input"'}>${form.sourceType === 'html' ? 'HTML to audit' : form.sourceType === 'url' ? 'Page URL' : form.sourceType === 'folder' ? 'Project folder' : 'HTML file path'}</label><span class="project-name-preview" id="project-name-preview">${esc(deriveProjectNameClient(form.sourceType, targetValue))}</span></div>
-        ${form.sourceType === 'folder' ? (form.folderManual ? folderManualField : folderPickerField) : form.sourceType === 'html' ? `<textarea class="textarea" id="target-input" rows="4" placeholder="${esc(targetPlaceholder)}" spellcheck="false">${esc(targetValue)}</textarea>` : `<input class="input ${form.sourceType === 'url' ? '' : 'mono'}" id="target-input" type="text" value="${esc(targetValue)}" placeholder="${esc(targetPlaceholder)}" autocomplete="off" spellcheck="false">`}
+        <div class="label-row"><label ${labelAttr}>${form.sourceType === 'html' ? 'HTML to audit' : form.sourceType === 'url' ? 'Page URL' : form.sourceType === 'folder' ? 'Project folder' : 'HTML file'}</label><span class="project-name-preview" id="project-name-preview">${esc(previewName)}</span></div>
+        ${targetField}
         <p class="hint" id="target-hint">${esc(targetHint)}</p>
       </div>
       <div class="two-col">
@@ -1814,6 +1871,7 @@ function renderSummaryStrip(detail) {
 function renderFindingsTab(detail) {
   const findings = detail.findings;
   const selectedCount = state.selected.size;
+  const fixesReady = auditFixesReady();
   const deviceCounts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map((device) => [device, findings.filter((finding) => finding.page?.viewport === device).length]));
   return `<section aria-labelledby="findings-heading">
     <h2 class="sr-only" id="findings-heading">Findings and solutions</h2>
@@ -1841,12 +1899,12 @@ function renderFindingsTab(detail) {
         <option value="review" ${state.filter.layer === 'review' ? 'selected' : ''}>Needs review</option>
         <option value="best-practice" ${state.filter.layer === 'best-practice' ? 'selected' : ''}>Best practice</option>
       </select>
-      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length ? 'disabled' : ''} title="Draft and apply every viable automated fix in one change set">Apply all ${icon('spark')}</button>
+      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady ? 'disabled' : ''} title="${fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish'}">Apply all ${icon('spark')}</button>
     </div>
     <div id="bulkbar" class="bulkbar" ${selectedCount ? '' : 'hidden'}>
       <span class="count" id="bulk-count">${plural(selectedCount, 'finding')} selected</span>
       <span class="spacer"></span>
-      <button class="btn accent small" type="button" data-action="draft-selected">Draft fix plan ${icon('spark')}</button>
+      <button class="btn accent small" type="button" data-action="draft-selected" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix plan for the selected findings' : 'Wait for the audit scan to finish'}">Draft fix plan ${icon('spark')}</button>
       <button class="btn small" type="button" data-action="clear-selection">Clear</button>
     </div>
     ${findings.length ? `<div class="findings-list" id="findings-list">
@@ -1865,6 +1923,7 @@ function renderFindingsTab(detail) {
 function findingRow(finding) {
   const page = finding.page;
   const selected = state.selected.has(finding.id);
+  const fixesReady = auditFixesReady();
   const search = `${finding.title} ${finding.rule_id} ${(finding.wcag || []).join(' ')} ${page?.route || ''} ${finding.severity} ${finding.layer}`.toLowerCase();
   const wcag = (finding.wcag || []).slice(0, 3).map((sc) => `<span class="chip wcag">WCAG ${esc(sc)}</span>`).join('');
   return `<article class="finding-row" data-severity="${esc(finding.severity)}" data-layer="${esc(finding.layer)}" data-device="${esc(page?.viewport || 'desktop')}" data-search="${esc(search)}" data-finding-row="${esc(finding.id)}">
@@ -1890,12 +1949,13 @@ function findingRow(finding) {
     </div>
     <div class="finding-actions">
       <button class="btn small" type="button" data-action="view-finding" data-id="${esc(finding.id)}">Evidence</button>
-      <button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}">Agent fix</button>
+      <button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix for this finding with the agent' : 'Wait for the audit scan to finish'}">Agent fix</button>
     </div>
   </article>`;
 }
 
 function renderSolutionsTab(detail) {
+  const fixesReady = auditFixesReady();
   const groups = new Map();
   for (const finding of detail.findings) {
     const key = finding.recipe_id || finding.rule_id;
@@ -1925,7 +1985,7 @@ function renderSolutionsTab(detail) {
         <p class="solution-impact"><strong>Who it affects:</strong> ${esc(recipe.affected || 'People using assistive technology, keyboard navigation or magnification.')}</p>
         <div class="solution-meta"><span class="mono">${esc(ruleId)}</span><span>·</span><span>${pages.size} page${pages.size === 1 ? '' : 's'}</span>${(worst.wcag || []).slice(0, 3).map((criterion) => `<span class="chip wcag">WCAG ${esc(criterion)}</span>`).join('')}</div>
         ${Array.isArray(recipe.steps) && recipe.steps.length ? `<details class="solution-details"><summary>Steps and example</summary><ol class="steps">${recipe.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>${recipe.code ? `<pre class="code-block">${esc(recipe.code)}</pre>` : ''}${recipe.warning ? `<div class="warning-box" style="margin-top:9px">${icon('alert')}<span>${esc(recipe.warning)}</span></div>` : ''}</details>` : ''}
-        <div class="solution-actions"><button class="btn small" type="button" data-action="view-finding" data-id="${esc(first.id)}">View evidence</button><button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(first.id)}">Draft fix ${icon('spark')}</button><a class="btn small ghost" href="#/audit/${esc(detail.audit.id)}/findings">All findings</a></div>
+        <div class="solution-actions"><button class="btn small" type="button" data-action="view-finding" data-id="${esc(first.id)}">View evidence</button><button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(first.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix with the agent' : 'Wait for the audit scan to finish'}">Draft fix ${icon('spark')}</button><a class="btn small ghost" href="#/audit/${esc(detail.audit.id)}/findings">All findings</a></div>
       </article>`;
     }).join('')}</div>` : `<div class="empty-state"><div class="empty-mark">${icon('check')}</div><h3>No findings were recorded</h3><p>The project has no automated findings. Use the manual review tab to record what automation cannot test.</p><button class="btn" type="button" data-action="tab" data-tab="manual">Open manual review</button></div>`}
   </section>`;
@@ -2223,7 +2283,7 @@ function renderAgentTab(detail) {
         </div>
         <div class="agent-proposal-actions">
           <span class="chip soft">${plural(proposals.length, 'proposal')}</span>
-          <button class="btn accent" type="button" data-action="draft-plan" ${!detail.findings.length || state.busy ? 'disabled' : ''}>${selected ? 'Draft plan for selection' : 'Draft plan for top issues'} ${icon('spark')}</button>
+          <button class="btn accent" type="button" data-action="draft-plan" ${!detail.findings.length || state.busy || !auditFixesReady() ? 'disabled' : ''} title="${auditFixesReady() ? 'Draft a fix plan' : 'Wait for the audit scan to finish'}">${selected ? 'Draft plan for selection' : 'Draft plan for top issues'} ${icon('spark')}</button>
         </div>
       </div>
       ${proposals.length ? `<div class="proposal-list">${proposals.map(proposalCard).join('')}</div>` : `<div class="empty-mini">No fix plan yet. Select findings, or draft one for the top issues. Nothing is edited until you approve a proposal.</div>`}
@@ -2404,7 +2464,7 @@ function renderDrawer() {
         </div>`).join('')}
       </div>
       <div class="drawer-actions">
-        <button class="btn accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}">Draft fix with agent ${icon('spark')}</button>
+        <button class="btn accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}" ${auditFixesReady() ? '' : 'disabled'} title="${auditFixesReady() ? 'Draft a fix with the agent' : 'Wait for the audit scan to finish'}">Draft fix with agent ${icon('spark')}</button>
         ${finding.helpUrl ? `<a class="btn" href="${esc(finding.helpUrl)}" target="_blank" rel="noopener">Rule reference ${icon('external')}</a>` : ''}
         <button class="btn ghost" type="button" data-action="drawer-close">Close</button>
       </div>
@@ -2946,7 +3006,7 @@ function renderSettingsView() {  if (!state.settings) {
     <div class="settings-grid">
       <form class="settings-card" data-form="settings">
         <h2>Agent configuration</h2>
-        <p class="sub">API keys for external endpoints are stored locally in the WCGA database. Use a scoped key with a spending limit.</p>
+        <p class="sub">API keys for external endpoints are stored locally in the workbench database. Use a scoped key with a spending limit.</p>
         <div class="radio-row" style="margin-bottom:18px">
           <label class="radio-card">
             <input type="radio" name="agent-mode" value="local" ${mode === 'local' ? 'checked' : ''}>
@@ -3024,13 +3084,13 @@ function renderAboutView() {
   return `<div class="page">
     <header class="page-header">
       <h1>A remediation workbench, not another scanner.</h1>
-      <p>WCGA Tool exists because detection is the easy part. The hard part is deciding what to change, changing it without breaking the product, and proving that the barrier is gone.</p>
+      <p>WCAG Tool exists because detection is the easy part. The hard part is deciding what to change, changing it without breaking the product, and proving that the barrier is gone.</p>
     </header>
     <div class="about-grid">
       <div class="prose">
         <h2>The thesis</h2>
         <p>Accessibility tools have made violations visible. They have not made remediation fast, safe or verifiable. Teams still receive a list of issues and then translate it by hand into tickets, code changes, design decisions and re-tests. The unit of value is not another red row in a dashboard. It is a <strong>verified fix</strong>.</p>
-        <p>WCGA is built around one loop: <strong>audit → evidence → solution → agent patch → human approval → re-scan</strong>. Every finding carries a solution. Every source patch is a diff. Every applied patch has a backup and a verification attempt. Nothing is called fixed because a model says so.</p>
+        <p>WCAG Tool is built around one loop: <strong>audit → evidence → solution → agent patch → human approval → re-scan</strong>. Every finding carries a solution. Every source patch is a diff. Every applied patch has a backup and a verification attempt. Nothing is called fixed because a model says so.</p>
         <h3>What it will not do</h3>
         <ul>
           <li>It will not produce an accessibility score or a “compliance percentage.”</li>
@@ -3051,7 +3111,7 @@ function renderAboutView() {
       <aside class="stack">
         <div class="about-quote">
           <p>“The fix is the product. The scan is how we find the work.”</p>
-          <small>WCGA product thesis</small>
+          <small>WCAG Tool product thesis</small>
         </div>
         <div class="method-list" role="group" aria-label="The remediation loop">
           <div class="method-item"><span class="num">01</span><span><strong>Audit</strong><br><span class="muted">Render the target in Chromium and run tagged axe-core rules plus custom heuristics.</span></span></div>
@@ -3117,6 +3177,10 @@ async function saveManual(criterionId, status, note) {
 async function applyAllFixes(button = null) {
   if (state.busy || !state.detail) return;
   const auditId = state.detail.audit.id;
+  if (!auditFixesReady()) {
+    toast('The audit is still scanning. Applying fixes unlocks as soon as it finishes.', 'info', 6000);
+    return;
+  }
   if (!state.detail.audit.source_root) {
     toast('Link a local source folder in Edit project before applying all fixes.', 'info', 7000);
     return;
@@ -3148,16 +3212,48 @@ async function applyAllFixes(button = null) {
   }
 }
 
+function auditFixesReady() {
+  const audit = state.detail?.audit;
+  if (!audit || audit.status !== 'complete') return false;
+  return !['queued', 'running'].includes(state.live?.status);
+}
+
+async function waitForAuditCompletion(auditId, timeoutMs = 120000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const status = await api(`/api/audits/${encodeURIComponent(auditId)}/status`);
+    if (status.status === 'complete') return status;
+    if (status.status === 'failed') throw new Error(status.error || 'The audit failed before fixes could be drafted.');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error('The audit is still running. Try drafting fixes again once it finishes.');
+}
+
 async function draftFixes(ids, button = null) {
   if (state.busy || !state.detail) return;
   const auditId = state.detail.audit.id;
+  if (!auditFixesReady()) {
+    toast('The audit is still scanning. Drafting fixes unlocks as soon as it finishes.', 'info', 6000);
+    return;
+  }
   state.busy = true;
   setButtonBusy(button, true, 'Drafting…');
   try {
-    const result = await api(`/api/audits/${encodeURIComponent(auditId)}/agent/proposals`, {
+    const draft = () => api(`/api/audits/${encodeURIComponent(auditId)}/agent/proposals`, {
       method: 'POST',
       body: JSON.stringify({ findingIds: ids }),
     });
+    let result;
+    try {
+      result = await draft();
+    } catch (error) {
+      if (!/Wait for the audit to finish before asking for fixes/i.test(error.message || '')) throw error;
+      setButtonBusy(button, true, 'Waiting for audit…');
+      toast('Waiting for the audit to finish before drafting fixes…', 'info', 7000);
+      await waitForAuditCompletion(auditId);
+      setButtonBusy(button, true, 'Drafting…');
+      result = await draft();
+    }
     const proposal = result.proposal;
     toast(`Fix plan drafted: ${plural(proposal.patches?.length || 0, 'patch', 'patches')}. Review it before applying.`, 'success', 6000);
     state.selected.clear();
@@ -3313,11 +3409,102 @@ async function deleteProject(id) {
   }
 }
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+async function encodeJsonRequest(payload) {
+  const json = JSON.stringify(payload);
+  if (typeof CompressionStream === 'function') {
+    try {
+      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+      const body = await new Response(stream).blob();
+      return { body, headers: { 'content-type': 'application/octet-stream', 'x-wcga-json-encoding': 'gzip' } };
+    } catch { /* fall back to plain JSON */ }
+  }
+  return { body: json, headers: {} };
+}
+
+async function loadHtmlUploadFile(file) {
+  if (!file) throw new Error('Choose an HTML file first.');
+  if (!/\.html?$/i.test(file.name) && file.type !== 'text/html') throw new Error('Choose an .html or .htm file.');
+  if (Number(file.size) > MAX_HTML_UPLOAD_BYTES) {
+    throw new Error(`That HTML file is too large (${MAX_HTML_UPLOAD_BYTES / (1024 * 1024)} MB limit).`);
+  }
+  const text = await file.text();
+  state.form.htmlUpload = { name: file.name, size: Number(file.size) || text.length, text };
+  state.form.targets.html = '';
+  return state.form.htmlUpload;
+}
+
+async function loadFolderUploadFiles(fileList) {
+  const entries = [...(fileList || [])];
+  if (!entries.length) throw new Error('Choose a folder to upload.');
+  const firstPath = String(entries[0].webkitRelativePath || entries[0].name || '').replaceAll('\\', '/');
+  const rootName = firstPath.includes('/') ? firstPath.split('/')[0] : 'uploaded-folder';
+  const files = [];
+  let totalBytes = 0;
+  let skipped = 0;
+  let tooLarge = false;
+  for (const file of entries) {
+    let rel = String(file.webkitRelativePath || file.name || '').replaceAll('\\', '/').replace(/^\/+/, '');
+    if (rel.startsWith(`${rootName}/`)) rel = rel.slice(rootName.length + 1);
+    const parts = rel.split('/').filter(Boolean);
+    if (!parts.length || parts.some((part) => part === 'node_modules' || part.startsWith('.'))) {
+      skipped += 1;
+      continue;
+    }
+    if (files.length >= MAX_FOLDER_UPLOAD_FILES || Number(file.size) > MAX_FOLDER_FILE_BYTES) {
+      skipped += 1;
+      continue;
+    }
+    if (totalBytes + Number(file.size) > MAX_FOLDER_UPLOAD_BYTES) {
+      tooLarge = true;
+      continue;
+    }
+    totalBytes += Number(file.size) || 0;
+    files.push({ file, path: parts.join('/') });
+  }
+  const htmlFiles = files.filter((item) => /\.html?$/i.test(item.path));
+  if (!htmlFiles.length) throw new Error('That folder has no .html or .htm file to audit.');
+  if (tooLarge) {
+    throw new Error(`That folder is too large (${MAX_FOLDER_UPLOAD_BYTES / (1024 * 1024)} MB upload limit). Choose a smaller build folder.`);
+  }
+  const rootIndex = files.find((item) => /^index\.html?$/i.test(item.path));
+  const preferred = rootIndex || [...htmlFiles].sort((a, b) => (a.path.split('/').length - b.path.split('/').length) || a.path.localeCompare(b.path))[0];
+  state.form.folderUpload = { name: rootName, files, entry: preferred.path, totalBytes, skipped };
+  state.form.targets.folder = rootName;
+  return state.form.folderUpload;
+}
+
 async function submitNewAudit(form, button) {
   const config = state.form;
-  let target = String(config.targets[config.sourceType] || '').trim();
-  if (!target) { toast('Add a URL, path or HTML document first.', 'error'); document.getElementById('target-input')?.focus(); return; }
-  if (config.sourceType === 'url' && !/^https?:\/\//i.test(target)) {
+  const sourceType = config.sourceType;
+  const htmlUpload = config.htmlUpload && (sourceType === 'html' || (REMOTE_BROWSER && sourceType === 'file')) ? config.htmlUpload : null;
+  const folderUpload = config.folderUpload && sourceType === 'folder' ? config.folderUpload : null;
+  let target = String(config.targets[sourceType] || '').trim();
+  if (REMOTE_BROWSER && sourceType === 'file' && !htmlUpload) {
+    toast('Choose an HTML file from this computer first.', 'error');
+    document.getElementById('html-file-picker')?.focus();
+    return;
+  }
+  if (REMOTE_BROWSER && sourceType === 'folder' && !folderUpload) {
+    toast('Choose a folder from this computer first.', 'error');
+    document.getElementById('folder-upload-picker')?.focus();
+    return;
+  }
+  if (!htmlUpload && !folderUpload && !target) {
+    toast('Add a URL, choose a file or folder, or paste HTML first.', 'error');
+    (document.getElementById('target-input') || document.getElementById('folder-upload-picker') || document.getElementById('html-file-picker'))?.focus();
+    return;
+  }
+  if (sourceType === 'url' && !/^https?:\/\//i.test(target)) {
     target = `https://${target}`;
     config.targets.url = target;
   }
@@ -3325,7 +3512,7 @@ async function submitNewAudit(form, button) {
   saveScanPreference(config.scanScope, config.rememberScanScope);
   const tools = [...currentToolSelection()];
   const payload = {
-    sourceType: config.sourceType,
+    sourceType,
     target,
     profile: config.standard,
     standard: config.standard,
@@ -3338,17 +3525,43 @@ async function submitNewAudit(form, button) {
     crawl: scanLinked,
     tools,
   };
-  if (config.sourceType === 'url' && config.agentSourceRoot.trim()) payload.agentSourceRoot = config.agentSourceRoot.trim();
-  if (config.sourceType === 'folder' && config.entry.trim()) payload.entry = config.entry.trim();
-  setButtonBusy(button, true, 'Starting…');
+  if (sourceType === 'url' && config.agentSourceRoot.trim()) payload.agentSourceRoot = config.agentSourceRoot.trim();
+  if (sourceType === 'folder' && !folderUpload && config.entry.trim()) payload.entry = config.entry.trim();
+  setButtonBusy(button, true, folderUpload ? 'Uploading folder…' : htmlUpload ? 'Uploading file…' : 'Starting…');
   try {
-    const result = await api('/api/audits', { method: 'POST', body: JSON.stringify(payload) });
+    if (folderUpload) {
+      const files = [];
+      for (const item of folderUpload.files) {
+        const buffer = await item.file.arrayBuffer();
+        files.push({ path: item.path, data: arrayBufferToBase64(buffer) });
+      }
+      payload.sourceType = 'folder';
+      payload.target = '';
+      payload.files = files;
+      payload.entry = folderUpload.entry;
+      payload.projectName = (humanizeTitle(folderUpload.name) || 'Uploaded folder').slice(0, 120);
+      payload.originalName = folderUpload.name;
+      payload.uploaded = true;
+    } else if (htmlUpload) {
+      payload.sourceType = 'html';
+      payload.target = htmlUpload.text;
+      payload.projectName = (humanizeTitle(htmlUpload.name.replace(/\.html?$/i, '')) || 'Uploaded HTML').slice(0, 120);
+      payload.originalName = htmlUpload.name;
+      payload.uploaded = true;
+      delete payload.entry;
+    }
+    const request = await encodeJsonRequest(payload);
+    const result = await api('/api/audits', { method: 'POST', headers: request.headers, body: request.body });
     state.audits = null;
     state.currentAuditId = result.auditId;
     state.detail = null;
     state.live = null;
     state.selected.clear();
     state.agentChat = [];
+    state.form.htmlUpload = null;
+    state.form.folderUpload = null;
+    state.form.targets.html = '';
+    state.form.targets.folder = '';
     toast('Audit started. Evidence will appear page by page.', 'success', 4000);
     navigate(`#/audit/${result.auditId}`);
   } catch (error) {
@@ -3384,13 +3597,12 @@ function wireNewAuditDrop(root) {
         return;
       }
       try {
-        const markup = await file.text();
+        await loadHtmlUploadFile(file);
         state.form.sourceType = 'html';
-        state.form.targets.html = markup;
         navigate('#/new');
         toast(`Loaded ${file.name}. Review the audit profile before running.`, 'success', 5000);
-      } catch {
-        toast('That HTML file could not be read.', 'error', 6000);
+      } catch (error) {
+        toast(error.message || 'That HTML file could not be read.', 'error', 7000);
       }
       return;
     }
@@ -3830,6 +4042,77 @@ function filterRecipes() {
   if (empty) empty.hidden = visible > 0;
 }
 
+async function openAuthenticatedApiLink(anchor) {
+  const href = anchor.getAttribute('href') || '';
+  if (!href.startsWith('/api/')) return;
+  const targetBlank = anchor.getAttribute('target') === '_blank';
+  let blankWindow = null;
+  if (targetBlank) {
+    blankWindow = window.open('', '_blank');
+    if (blankWindow) {
+      try {
+        blankWindow.document.title = 'Loading…';
+        blankWindow.document.body.textContent = 'Loading report…';
+      } catch { /* cross-origin placeholders are fine */ }
+    }
+  }
+  try {
+    const headers = {};
+    if (SUPABASE_READY && state.session) {
+      try {
+        const session = await ensureSupabaseSession();
+        if (session?.access_token) headers.authorization = `Bearer ${session.access_token}`;
+      } catch (error) {
+        blankWindow?.close();
+        expireSession(error?.message || 'Your session expired. Sign in again.');
+        return;
+      }
+    }
+    const response = await fetch(href, { headers });
+    if (response.status === 401) {
+      blankWindow?.close();
+      expireSession('Your session expired. Sign in again.');
+      return;
+    }
+    if (!response.ok) {
+      let message = `That download failed (${response.status}).`;
+      try {
+        const data = await response.json();
+        if (data?.error) message = data.error;
+      } catch { /* not JSON */ }
+      blankWindow?.close();
+      toast(message, 'error', 8000);
+      return;
+    }
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    if (targetBlank) {
+      if (blankWindow) blankWindow.location.replace(blobUrl);
+      else window.open(blobUrl, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      return;
+    }
+    const disposition = response.headers.get('content-disposition') || '';
+    const dispositionName = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)"?/i)?.[1] || '';
+    let filename = dispositionName || anchor.getAttribute('download') || '';
+    if (!filename) {
+      const segment = href.split('/').filter(Boolean).pop() || 'download';
+      filename = segment.split('?')[0];
+    }
+    try { filename = decodeURIComponent(filename); } catch { /* keep raw name */ }
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || 'download';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+  } catch (error) {
+    blankWindow?.close();
+    toast(error.message || 'That link could not be opened.', 'error', 8000);
+  }
+}
+
 document.addEventListener('click', async (event) => {
   if (event.target.closest('.skip-link')) {
     event.preventDefault();
@@ -3837,6 +4120,12 @@ document.addEventListener('click', async (event) => {
     const main = document.getElementById('main');
     main?.focus();
     main?.scrollIntoView({ block: 'start' });
+    return;
+  }
+  const apiLink = event.target.closest('a[href^="/api/"]');
+  if (apiLink) {
+    event.preventDefault();
+    await openAuthenticatedApiLink(apiLink);
     return;
   }
   if (event.target.closest('.side-nav a, .brand')) setMenu(false);
@@ -4057,7 +4346,22 @@ document.addEventListener('click', async (event) => {
   if (action === 'source-type') {
     state.form.sourceType = actionEl.dataset.type;
     render();
-    setTimeout(() => (document.getElementById('target-input') || document.getElementById('folder-picker'))?.focus(), 30);
+    setTimeout(() => (document.getElementById('target-input') || document.getElementById('folder-upload-picker') || document.getElementById('html-file-picker') || document.getElementById('folder-picker'))?.focus(), 30);
+    return;
+  }
+  if (action === 'choose-html-file') {
+    document.getElementById('html-file-input')?.click();
+    return;
+  }
+  if (action === 'choose-folder-upload') {
+    document.getElementById('folder-upload-input')?.click();
+    return;
+  }
+  if (action === 'clear-html-upload') {
+    state.form.htmlUpload = null;
+    state.form.targets.html = '';
+    render();
+    setTimeout(() => (document.getElementById('target-input') || document.getElementById('html-file-picker') || document.getElementById('folder-upload-picker'))?.focus(), 30);
     return;
   }
   if (action === 'manual-folder') {
@@ -4073,6 +4377,10 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'pick-folder') {
+    if (REMOTE_BROWSER) {
+      document.getElementById('folder-upload-input')?.click();
+      return;
+    }
     setButtonBusy(actionEl, true, 'Opening folder picker…');
     toast('Choose a folder in the system dialog.', 'info', 5000);
     try {
@@ -4089,7 +4397,7 @@ document.addEventListener('click', async (event) => {
     } catch (error) {
       state.form.folderManual = true;
       render();
-      toast(`${error.message} You can enter the path manually.`, 'error', 9000);
+      toast(`${error.message} You can enter the path manually, or use a browser upload on the hosted app.`, 'error', 9000);
     }
     return;
   }
@@ -4255,8 +4563,35 @@ document.addEventListener('wcga-agent-updated', (event) => {
   }
 });
 
-document.addEventListener('change', (event) => {
+document.addEventListener('change', async (event) => {
   const el = event.target;
+  if (el.id === 'html-file-input') {
+    const file = el.files?.[0];
+    if (!file) return;
+    try {
+      const upload = await loadHtmlUploadFile(file);
+      render();
+      toast(`Loaded ${upload.name}. Review the audit profile before running.`, 'success', 5000);
+    } catch (error) {
+      toast(error.message || 'That HTML file could not be read.', 'error', 7000);
+    } finally {
+      el.value = '';
+    }
+    return;
+  }
+  if (el.id === 'folder-upload-input') {
+    try {
+      const upload = await loadFolderUploadFiles(el.files);
+      render();
+      const skipped = upload.skipped ? ` Skipped ${upload.skipped} hidden, node_modules, or oversized file${upload.skipped === 1 ? '' : 's'}.` : '';
+      toast(`Loaded folder ${upload.name} (${upload.files.length} file${upload.files.length === 1 ? '' : 's'}).${skipped}`, 'success', 6500);
+    } catch (error) {
+      toast(error.message || 'That folder could not be read.', 'error', 8000);
+    } finally {
+      el.value = '';
+    }
+    return;
+  }
   if (el.matches('[data-tool-setting]')) {
     const selection = currentToolSelection();
     if (el.checked) selection.add(el.dataset.toolSetting);
@@ -4398,6 +4733,7 @@ document.addEventListener('input', (event) => {
   }
   if (el.id === 'target-input') {
     state.form.targets[state.form.sourceType] = el.value;
+    if (state.form.sourceType === 'html' && state.form.htmlUpload) state.form.htmlUpload = null;
     const preview = document.getElementById('project-name-preview');
     if (preview) preview.textContent = deriveProjectNameClient(state.form.sourceType, el.value);
     return;

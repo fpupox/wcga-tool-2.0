@@ -1,4 +1,4 @@
-# The WCGA Thesis
+# The WCAG Tool Thesis
 
 **Detection is no longer the bottleneck. Remediation is.**
 
@@ -6,7 +6,7 @@ Accessibility tools have become very good at telling teams what is broken. They 
 
 ## The one-sentence version
 
-> **WCGA is a local-first accessibility remediation workbench: it audits live or local interfaces against ADA-relevant WCAG criteria, ties every finding to evidence and a plain-language solution, and hands the work to an approval-gated agent that patches the source and proves the fix with a re-scan.**
+> **WCAG Tool is a local-first accessibility remediation workbench: it audits live or local interfaces against ADA-relevant WCAG criteria, ties every finding to evidence and a plain-language solution, and hands the work to an approval-gated agent that patches the source and proves the fix with a re-scan.**
 
 Not another scanner. Not a score. Not an overlay. A closed loop from problem to verified fix.
 
@@ -53,7 +53,7 @@ The market does not need a better dashboard. It needs a shorter distance between
 
 ## The product thesis
 
-WCGA is a single-user, local-first web application bound to `127.0.0.1`. The user points it at one of three things:
+WCAG Tool is a single-user, local-first web application bound to `127.0.0.1`. The user points it at one of three things:
 
 1. a live URL,
 2. a local folder or build output,
@@ -73,7 +73,7 @@ The output is a standalone report that states its scope: what was scanned, what 
 
 ## The agent thesis
 
-Most "AI accessibility" fails because it treats the model as an oracle. WCGA treats it as a junior engineer with a checklist, a supervisor, and a test suite.
+Most "AI accessibility" fails because it treats the model as an oracle. WCAG Tool treats it as a junior engineer with a checklist, a supervisor, and a test suite.
 
 That means:
 
@@ -87,7 +87,7 @@ That means:
 
 This is also the moat. A scanner can copy axe. A generic coding agent can edit a file. Neither builds the audit context, the accessibility skill pack, the approval boundary, the backup trail, and the verification loop as one product.
 
-## What WCGA is not
+## What WCAG Tool is not
 
 - **Not a compliance certificate.** Automation cannot establish ADA or WCAG conformance. The product says so everywhere.
 - **Not a score.** A single number hides a keyboard trap behind a green ring. The tool reports severity, reach, effort, and coverage separately.
@@ -153,4 +153,4 @@ Build the remediation loop, not another scanner.
 
 The first version should be narrow enough to trust: live URL, local folder, single HTML; WCAG 2.2 AA with a 2.1 AA ADA baseline; evidence-rich findings; recipe-backed solutions; a manual review layer; and an approval-gated agent that patches local source and proves the result with a re-scan.
 
-If that loop works, WCGA is not a better audit tool. It is the missing step between an accessibility report and an accessible product.
+If that loop works, WCAG Tool is not a better audit tool. It is the missing step between an accessibility report and an accessible product.

@@ -1,4 +1,4 @@
-# Supabase setup for WCGA Tool 2.0
+# Supabase setup for WCAG Tool 2.0
 
 The cloud schema lives in:
 

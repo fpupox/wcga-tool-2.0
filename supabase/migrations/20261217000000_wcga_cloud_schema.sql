@@ -1,4 +1,4 @@
--- WCGA Tool 2.0 cloud schema
+-- WCAG Tool 2.0 cloud schema
 -- Mirrors src/db.js (SQLite) for Supabase Postgres with user scoping and RLS.
 
 create extension if not exists pgcrypto;

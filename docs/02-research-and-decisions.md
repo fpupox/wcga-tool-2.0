@@ -70,7 +70,7 @@ methodology rather than repeat a single number.
 | **Deque axe DevTools + axe MCP** | axe-core + AI | Precise findings; Intelligent Guided Tests; `analyze`/`remediate` for IDEs | Commercial tiers for the best parts; web-only; not a local audit workbench/report product |
 | **Siteimprove / Evinced / Silktide** | Commercial platforms | Enterprise reporting, monitoring, dashboards | Expensive, hosted, not source-aware, not local-first |
 | **Overlays (accessiBe, UserWay, etc.)** | Injected JS widget | One-line install, visual toolbar | Do not fix the DOM; FTC order; sued sites often had overlays; harmful to AT users |
-| **WCGA Tool (proposed)** | axe-core + custom checks + manual wizard + agent | Local + live, evidence-first, recipes, verified patches, honest reports | Must earn trust; new product; agent quality depends on model |
+| **WCAG Tool (proposed)** | axe-core + custom checks + manual wizard + agent | Local + live, evidence-first, recipes, verified patches, honest reports | Must earn trust; new product; agent quality depends on model |
 
 ### What the landscape says about positioning
 

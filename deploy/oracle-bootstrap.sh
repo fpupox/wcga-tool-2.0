@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap the WCGA Tool 2.0 API + audit worker on an Ubuntu Oracle Cloud VM.
+# Bootstrap the WCAG Tool 2.0 API + audit worker on an Ubuntu Oracle Cloud VM.
 # Run as the default Ubuntu user (passwordless sudo): bash oracle-bootstrap.sh
 set -euo pipefail
 
@@ -68,7 +68,7 @@ sudo chmod 600 "$CONFIG_DIR/wcga.env"
 log "Install systemd service"
 sudo tee /etc/systemd/system/wcga.service >/dev/null <<EOF
 [Unit]
-Description=WCGA Tool 2.0 API and audit worker
+Description=WCAG Tool 2.0 API and audit worker
 After=network-online.target
 Wants=network-online.target
 
