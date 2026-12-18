@@ -3,7 +3,7 @@
 ## Live endpoints
 
 - **Functional app (Oracle + Caddy HTTPS):** https://150-136-123-209.sslip.io
-- **Vercel frontend:** https://wcag-audit-daxsoft.vercel.app — proxies `/api/*` and `/evidence/*` to the Oracle API. The previous Vercel alias remains active for compatibility. (The exact name `wcag-audit.vercel.app` is already owned by another Vercel team, so the project uses the DAX team subdomain.)
+- **Vercel frontend:** https://wcag-daxsoft.vercel.app — proxies `/api/*` and `/evidence/*` to the Oracle API.
 - **VM:** Oracle Cloud Always Free `VM.Standard.E2.1.Micro` (Ubuntu 24.04, AD-3, 1 GB RAM + 2 GB swap), public IP `150.136.123.209`.
 - **SSH:** `ubuntu@150.136.123.209` with the generated key pair.
 
