@@ -317,6 +317,11 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
       warnings.push(`Dropped a patch that did not reference a selected finding (${raw.file}).`);
       continue;
     }
+    const targetFinding = selected.find((finding) => finding.id === raw.findingId);
+    if (targetFinding?.rule_id === 'color-contrast' && ['review'].includes(targetFinding.severity || targetFinding.layer)) {
+      warnings.push('Skipped an API color override for a review-layer contrast hint that needs visual judgment.');
+      continue;
+    }
     apiPatches.push({
       id: uid('patch'),
       findingId: raw.findingId,

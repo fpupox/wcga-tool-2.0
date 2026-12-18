@@ -1950,6 +1950,7 @@ function renderWorkflowSummary(detail) {
   const findings = detail.findings;
   const fixesReady = auditFixesReady();
   const hasSource = Boolean(detail.audit?.source_root);
+  const automatedFindings = findings.filter((finding) => finding.severity !== 'review' && (finding.nodes?.length || 0) > 0);
   const pct = wf.total ? Math.round((wf.solved / wf.total) * 100) : 100;
   const proposals = detail.proposals || [];
   const drafts = proposals.filter((proposal) => proposal.status === 'draft');
@@ -1976,7 +1977,7 @@ function renderWorkflowSummary(detail) {
       <li class="${wf.completed ? 'done' : ''}"><span>4</span><div><strong>Mark solved or reverse</strong><small>When every finding is resolved, mark the workflow done. You can still review or reverse changes.</small></div></li>
     </ol>
     <div class="workflow-actions">
-      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Start an audit with uploaded source to patch code'}">Global fix ${icon('spark')}</button>
+      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !automatedFindings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${!automatedFindings.length ? 'No automated findings to global-fix; use manual solutions or Agent fix for review items' : hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Start an audit with uploaded source to patch code'}">Global fix ${icon('spark')}</button>
       <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
       ${active.length ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
       ${drafts.length ? `<button class="chip warning-chip" type="button" data-action="toggle-process">${plural(drafts.length, 'draft plan')} ready · review in process</button>` : ''}
@@ -2051,6 +2052,7 @@ function renderFindingsTab(detail) {
   const selectedCount = state.selected.size;
   const fixesReady = auditFixesReady();
   const hasSource = Boolean(detail.audit?.source_root);
+  const automatedFindings = findings.filter((finding) => finding.severity !== 'review' && (finding.nodes?.length || 0) > 0);
   const deviceCounts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map((device) => [device, findings.filter((finding) => finding.page?.viewport === device).length]));
   return `<section aria-labelledby="findings-heading">
     <h2 class="sr-only" id="findings-heading">Findings and solutions</h2>
@@ -2087,7 +2089,7 @@ function renderFindingsTab(detail) {
         <option value="review" ${state.filter.layer === 'review' ? 'selected' : ''}>Needs review</option>
         <option value="best-practice" ${state.filter.layer === 'best-practice' ? 'selected' : ''}>Best practice</option>
       </select>
-      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Upload source to patch code'}">Global fix ${icon('spark')}</button>
+      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !automatedFindings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${!automatedFindings.length ? 'No automated findings to global-fix; use manual solutions or Agent fix for review items' : hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Upload source to patch code'}">Global fix ${icon('spark')}</button>
     </div>
     <div id="bulkbar" class="bulkbar" ${selectedCount ? '' : 'hidden'}>
       <span class="count" id="bulk-count">${plural(selectedCount, 'finding')} selected</span>
