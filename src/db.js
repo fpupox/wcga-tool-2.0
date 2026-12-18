@@ -307,6 +307,46 @@ export function saveManualCheck(auditId, criterionId, status, note) {
     .run(auditId, criterionId, status, note || '', now());
 }
 
+export function getAuditSolveProgress(auditIds = []) {
+  const ids = [...new Set(auditIds.filter(Boolean))];
+  const result = new Map();
+  if (!ids.length) return result;
+  const placeholders = ids.map(() => '?').join(',');
+  const findings = db.prepare(`SELECT audit_id, id FROM findings WHERE audit_id IN (${placeholders})`).all(...ids);
+  for (const id of ids) result.set(id, { total: 0, solvedIds: new Set() });
+  for (const row of findings) {
+    const entry = result.get(row.audit_id);
+    if (!entry) continue;
+    entry.total += 1;
+  }
+  const validFindings = new Map();
+  for (const row of findings) {
+    if (!validFindings.has(row.audit_id)) validFindings.set(row.audit_id, new Set());
+    validFindings.get(row.audit_id).add(row.id);
+  }
+  const solutions = db.prepare(`SELECT audit_id, finding_id FROM finding_solutions WHERE status = 'solved' AND audit_id IN (${placeholders})`).all(...ids);
+  for (const row of solutions) {
+    if (validFindings.get(row.audit_id)?.has(row.finding_id)) result.get(row.audit_id)?.solvedIds.add(row.finding_id);
+  }
+  const proposals = db.prepare(`SELECT audit_id, patches_json FROM proposals WHERE status = 'verified' AND audit_id IN (${placeholders})`).all(...ids);
+  for (const row of proposals) {
+    const entry = result.get(row.audit_id);
+    if (!entry) continue;
+    let patches = [];
+    try { patches = JSON.parse(row.patches_json || '[]'); } catch { patches = []; }
+    for (const patch of patches) {
+      for (const findingId of [patch.findingId, ...(patch.coversFindingIds || [])].filter(Boolean)) {
+        if (validFindings.get(row.audit_id)?.has(findingId)) entry.solvedIds.add(findingId);
+      }
+    }
+  }
+  return new Map([...result.entries()].map(([id, entry]) => [id, {
+    total: entry.total,
+    solved: entry.solvedIds.size,
+    remaining: Math.max(0, entry.total - entry.solvedIds.size),
+  }]));
+}
+
 export function getFindingSolutions(auditId) {
   const rows = db.prepare('SELECT * FROM finding_solutions WHERE audit_id = ?').all(auditId);
   return new Map(rows.map((row) => [row.finding_id, row]));

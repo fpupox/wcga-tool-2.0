@@ -7,7 +7,7 @@ import {
 } from './config.js';
 import {
   appendEvent, appendFindingSolutionHistory, clearAuditOutcome, createAuditRecord, deleteAuditRecord,
-  deleteFindingSolution, getAudit, getFindingSolutions, getFindings,
+  deleteFindingSolution, getAudit, getAuditSolveProgress, getFindingSolutions, getFindings,
   getManualChecks, getProposal, getSetting, listAudits, markAuditSolved, saveFindingSolution,
   saveManualCheck, setSetting, updateAudit,
 } from './db.js';
@@ -164,10 +164,13 @@ async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/audits' && method === 'GET') {
     const limit = clampNumber(url.searchParams.get('limit'), 1, 100, 30);
     const scopeUserId = req.user && req.user.role !== 'admin' ? req.user.id : null;
-    const audits = listAudits(limit, scopeUserId).map((audit) => ({
+    const rows = listAudits(limit, scopeUserId);
+    const solveProgress = getAuditSolveProgress(rows.map((audit) => audit.id));
+    const audits = rows.map((audit) => ({
       ...audit,
       options: stripLargeOptions(audit.options),
       liveStatus: jobs.get(audit.id)?.status || audit.status,
+      progress: solveProgress.get(audit.id) || { total: 0, solved: 0, remaining: 0 },
     }));
     sendJson(res, 200, { audits });
     return;

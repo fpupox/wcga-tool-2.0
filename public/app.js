@@ -1582,7 +1582,10 @@ function renderProjectCard(audit, runs = [audit]) {
   const name = projectNameOf(audit);
   const standard = profileLabel(audit);
   const search = `${name} ${audit.source || ''} ${standard}`.toLowerCase();
-  const history = runs.length > 1 ? `<details class="project-history"><summary>${runs.length} runs</summary><div>${runs.slice(0, 8).map((run) => `<a href="#/audit/${esc(run.id)}"><span>${esc(fmtShortDate(run.created_at))}</span><span>${esc(profileLabel(run))}</span><span>${run.summary?.findingsTotal ?? 0} findings</span></a>`).join('')}${runs.length > 8 ? `<span class="muted tiny">+${runs.length - 8} older runs</span>` : ''}</div></details>` : '';
+  const progress = audit.progress || { total: summary.findingsTotal ?? 0, solved: 0, remaining: summary.findingsTotal ?? 0 };
+  const solvedTotal = Number(progress.total ?? summary.findingsTotal ?? 0);
+  const solvedCount = Number(progress.solved ?? 0);
+  const history = runs.length > 1 ? `<details class="project-history"><summary>${runs.length} runs</summary><div>${runs.slice(0, 8).map((run) => `<a href="#/audit/${esc(run.id)}"><span>${esc(fmtShortDate(run.created_at))}</span><span>${esc(profileLabel(run))}</span><span>${run.progress?.solved ?? 0}/${run.progress?.total ?? run.summary?.findingsTotal ?? 0} solved</span></a>`).join('')}${runs.length > 8 ? `<span class="muted tiny">+${runs.length - 8} older runs</span>` : ''}</div></details>` : '';
   const cardTarget = audit.source_type === 'url'
     ? `<a class="target-link" href="${esc(audit.source)}" target="_blank" rel="noopener">View live site ${icon('external')}</a>`
     : esc(fullTarget(audit));
@@ -1592,7 +1595,7 @@ function renderProjectCard(audit, runs = [audit]) {
       ${running ? '<span class="badge running"><span class="dot"></span>Running</span>' : statusBadge(audit.status)}
     </div>
     <div class="project-card-stats">
-      <span><strong>${summary.findingsTotal ?? 0}</strong><small>findings</small></span>
+      <span class="${solvedTotal > 0 && solvedCount === solvedTotal ? 'solved-complete' : ''}"><strong>${solvedCount} / ${solvedTotal}</strong><small>findings solved</small></span>
       <span class="${severity.critical ? 'critical-text' : ''}"><strong>${(severity.critical || 0) + (severity.serious || 0)}</strong><small>critical / serious</small></span>
       <span><strong>${summary.pageViewCount ?? summary.pageCount ?? 0}</strong><small>${(summary.pageViewCount ?? summary.pageCount ?? 0) === 1 ? 'page view' : 'page views'}</small></span>
       <span><strong>${fmtShortDate(audit.created_at)}</strong><small>last audit</small></span>

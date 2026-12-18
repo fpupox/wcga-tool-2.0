@@ -1738,3 +1738,5 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
 .solver-chat.has-answer .solver-history { order: 3; }
 .solver-chat.has-answer .solver-save-hint { display: none; }
 .solver-chat.has-answer .solver-save-btn { box-shadow: 0 8px 20px -10px rgba(47, 75, 255, .45); }
+
+.project-card-stats .solved-complete strong { color: var(--success); }
