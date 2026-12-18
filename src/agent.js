@@ -250,7 +250,7 @@ function countOccurrences(text, needle, stopAfter = 2) {
   return count;
 }
 
-async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, skillIds = [] }) {
+async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, skillIds = [], instructions = '' }) {
   const pageById = new Map(pages.map((p) => [p.id, p]));
   const targets = selected.map((finding) => ({
     findingId: finding.id,
@@ -270,6 +270,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
     target: audit.source,
     standard: audit.standard,
     linkedSourceFolder: sourceRoot || null,
+    userInstructions: instructions ? String(instructions).slice(0, 4000) : undefined,
     findings: selectedContext(findings, selected),
     ...(source ? { sourceFiles: source } : {}),
     instruction: sourceRoot
@@ -432,7 +433,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
   };
 }
 
-export async function draftProposal({ auditId, findingIds = [], preferLlm = null, skillIds = [] }) {
+export async function draftProposal({ auditId, findingIds = [], preferLlm = null, skillIds = [], instructions = '' }) {
   const audit = getAudit(auditId);
   if (!audit) throw new Error('Audit not found.');
   if (audit.status !== 'complete') throw new Error('Wait for the audit to finish before asking for fixes.');
@@ -449,7 +450,7 @@ export async function draftProposal({ auditId, findingIds = [], preferLlm = null
 
   if (wantsLlm) {
     try {
-      const result = await buildLlmProposal({ audit, findings, pages, selected, sourceRoot, skillIds: normalizeSkillIds(skillIds) });
+      const result = await buildLlmProposal({ audit, findings, pages, selected, sourceRoot, skillIds: normalizeSkillIds(skillIds), instructions });
       return createProposal({
         auditId, mode: 'llm', summary: result.summary, patches: result.patches,
         snippets: result.snippets, warnings: result.warnings, targets: result.targets,
@@ -976,7 +977,6 @@ export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}
   const audit = getAudit(auditId);
   if (!audit) throw new Error('Audit not found.');
   if (audit.status !== 'complete') throw new Error('Wait for the audit to finish before applying fixes.');
-  if (!audit.source_root) throw new Error('Link a local source folder before applying fixes.');
   const findings = getFindings(auditId).filter((finding) => (finding.nodes?.length || 0) > 0);
   if (!findings.length) throw new Error('There are no findings to apply.');
 
@@ -988,8 +988,15 @@ export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}
     skillIds: normalizeSkillIds(skillIds),
   });
   if (!proposal.patches?.length) {
-    appendEvent(auditId, 'Fix-all found no safe source patch; guidance was prepared for human review.', 'warn');
-    return { proposal, applied: null, verificationAuditId: null, drafted: proposal };
+    const guidanceOnly = !audit.source_root;
+    appendEvent(
+      auditId,
+      guidanceOnly
+        ? `Global fix prepared step-by-step guidance for ${findings.length} finding(s) because this URL audit has no linked source file.`
+        : 'Fix-all found no safe source patch; guidance was prepared for human review.',
+      guidanceOnly ? 'info' : 'warn',
+    );
+    return { proposal, applied: null, verificationAuditId: null, drafted: proposal, guidanceOnly };
   }
   const review = proposalReview(proposal);
   if (review.required) {

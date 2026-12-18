@@ -179,6 +179,7 @@ const state = {
   selected: new Set(),
   filter: { q: '', severity: 'all', layer: 'all', device: 'all' },
   showProcess: false,
+  findingAnswers: {},
   workflowIntroSeen: {},
   solutionDraft: null,
   solutionText: '',
@@ -1877,7 +1878,7 @@ function renderAuditContent(detail) {
       <div><span class="stat-card-label">Audit profile</span><strong>${esc(audit.summary?.profileLabel || profileLabel(audit))}</strong></div>
       <div><span class="stat-card-label">Technical standard</span><strong>${esc(audit.summary?.technicalLabel || profileTechnicalLabel(audit))}</strong></div>
       <div><span class="stat-card-label">Legal / standards reference</span><strong>${esc(audit.summary?.legalReference || 'See report disclaimer')}</strong></div>
-      <div class="audit-profile-scope"><span class="stat-card-label">Scope</span><span>${esc(audit.summary?.scope || 'Web content and web applications')}</span></div>
+      <div class="audit-profile-scope"><span class="stat-card-label">Scope</span><strong>${esc(audit.summary?.scope || 'Web content and web applications')}</strong></div>
     </div>
     ${tabHtml}
   </div>
@@ -1932,6 +1933,7 @@ function renderSummaryStrip(detail) {
         <span><i class="legend-dot legend-human" aria-hidden="true"></i><strong>${needHuman}</strong> need a human</span>
       </div>
     </div>
+    <button class="btn small coverage-process-btn" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
   </div>`;
 }
 
@@ -1982,8 +1984,8 @@ function renderWorkflowSummary(detail, { modal = false } = {}) {
       <li class="${wf.completed ? 'done' : ''}"><span>4</span><div><strong>Mark solved or reverse</strong><small>When every finding is resolved, mark the workflow done. You can still review or reverse changes.</small></div></li>
     </ol>
     ${modal ? '' : `<div class="workflow-actions">
-      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Global fix needs uploaded HTML or folder source to patch code'}">Global fix ${icon('spark')}</button>
-      ${!hasSource && findings.length ? '<span class="chip soft">Global fix needs uploaded source</span>' : ''}
+      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady ? 'disabled' : ''} title="${fixesReady ? (hasSource ? 'Draft fixes for every finding in one change set' : 'Prepare guidance and replacement examples for every finding') : 'Wait for the audit scan to finish'}">Global fix ${icon('spark')}</button>
+      ${!hasSource && findings.length ? '<span class="chip soft">No source linked · guidance plan</span>' : ''}
       <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
       ${active.length ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
       ${drafts.length ? `<button class="chip warning-chip" type="button" data-action="toggle-process">${plural(drafts.length, 'draft plan')} ready · review in process</button>` : ''}
@@ -2108,7 +2110,6 @@ function renderFindingsTab(detail) {
       </div>
       <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
         <span class="chip soft">${wf.solved} / ${wf.total} resolved</span>
-        <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
       </div>
     </div>
     ${wf.allResolved && !wf.completed ? `<div class="workflow-ready workflow-ready-inline">
@@ -2142,7 +2143,7 @@ function renderFindingsTab(detail) {
         <option value="review" ${state.filter.layer === 'review' ? 'selected' : ''}>Needs review</option>
         <option value="best-practice" ${state.filter.layer === 'best-practice' ? 'selected' : ''}>Best practice</option>
       </select>
-      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Upload source to patch code'}">Global fix ${icon('spark')}</button>
+      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady ? 'disabled' : ''} title="${fixesReady ? (hasSource ? 'Draft fixes for every finding in one change set' : 'Prepare guidance and replacement examples for every finding') : 'Wait for the audit scan to finish'}">Global fix ${icon('spark')}</button>
     </div>
     <div class="findings-select-bar">
       <button class="btn small" type="button" id="findings-select-toggle" data-action="toggle-select-all-findings">Select all</button>
@@ -2167,11 +2168,46 @@ function renderFindingsTab(detail) {
   </section>`;
 }
 
+function renderFindingAnswer(findingId) {
+  const answer = state.findingAnswers?.[findingId];
+  if (!answer?.proposal) return '';
+  const proposal = answer.proposal;
+  const patches = proposal.patches || [];
+  const snippets = proposal.snippets || [];
+  const warnings = (proposal.warnings || []).filter((warning) => !/^Dropped /i.test(String(warning))).slice(0, 3);
+  return `<div class="solver-answer">
+    <div class="solver-answer-head">
+      <span class="daxa-bubble-avatar solver-avatar" aria-hidden="true"><img src="/daxatech-logo.svg" alt=""></span>
+      <strong>DAXA answer</strong>
+      <span class="chip soft">${esc(proposal.mode === 'llm' ? proposal.model || 'API model' : 'local engine')}</span>
+    </div>
+    <p class="solver-answer-summary">${esc(proposal.summary || 'DAXA reviewed this finding and prepared a response.')}</p>
+    ${patches.length ? `<div class="solver-answer-patches">
+      <strong>${plural(patches.length, 'source patch')} ready for review</strong>
+      ${patches.slice(0, 4).map((patch) => `<details class="solver-answer-patch">
+        <summary><code>${esc(patch.file)}</code> · ${esc(truncate(patch.explanation || 'Source change', 110))}</summary>
+        <div class="diff">
+          <div class="before"><h4>Before</h4><pre>${esc(truncate(patch.before || patch.search || '', 1400))}</pre></div>
+          <div class="after"><h4>After</h4><pre>${esc(truncate(patch.after || patch.replace || '', 1400))}</pre></div>
+        </div>
+        ${patch.warning ? `<p class="tiny muted" style="margin:6px 0 0">${esc(patch.warning)}</p>` : ''}
+      </details>`).join('')}
+      <button class="btn small accent" type="button" data-action="open-process">Review &amp; apply in Show process</button>
+    </div>` : ''}
+    ${snippets.length ? `<div class="solver-answer-snippets">${snippets.slice(0, 4).map((snippet) => `<div class="solver-answer-snippet">
+      <h4>${esc(snippet.title || 'Remediation guidance')}</h4>
+      <p>${esc(snippet.summary || '')}</p>
+      ${snippet.code ? `<pre class="solver-code">${esc(snippet.code)}</pre>` : ''}
+      ${snippet.warning ? `<p class="tiny muted" style="margin:5px 0 0">${esc(snippet.warning)}</p>` : ''}
+    </div>`).join('')}</div>` : ''}
+    ${warnings.length ? `<p class="tiny muted solver-answer-note">${warnings.map((warning) => esc(warning)).join(' ')}</p>` : ''}
+  </div>`;
+}
+
 function findingRow(finding) {
   const page = finding.page;
   const selected = state.selected.has(finding.id);
   const fixesReady = auditFixesReady();
-  const hasSource = Boolean(state.detail?.audit?.source_root);
   const solutionOpen = state.solutionDraft === finding.id;
   const solution = finding.manualSolution;
   const search = `${finding.title} ${finding.rule_id} ${(finding.wcag || []).join(' ')} ${page?.route || ''} ${finding.severity} ${finding.layer}`.toLowerCase();
@@ -2199,18 +2235,27 @@ function findingRow(finding) {
     </div>
     <div class="finding-actions">
       <button class="btn small" type="button" data-action="view-finding" data-id="${esc(finding.id)}">Evidence</button>
-      <button class="btn small" type="button" data-action="open-solution" data-id="${esc(finding.id)}">${solution?.status === 'solved' ? 'Edit solution' : 'Enter solution'}</button>
-      <button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}" ${fixesReady && hasSource ? '' : 'disabled'} title="${!hasSource ? 'Manual solution is available; upload source to patch code with DAXA' : (fixesReady ? 'Draft a fix for this finding with DAXA' : 'Wait for the audit scan to finish')}">Agent fix</button>
+      <button class="btn small ${solutionOpen ? '' : 'accent'}" type="button" data-action="${solutionOpen ? 'close-solution' : 'open-solution'}" data-id="${esc(finding.id)}">${solutionOpen ? 'Close solution' : solution?.status === 'solved' ? 'Edit solution' : 'Solve this finding'}</button>
       ${(finding.fixStatus || solution) ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
     </div>
     ${solution?.status === 'solved' && !solutionOpen ? `<div class="manual-solution-note"><strong>Manual solution</strong><span>${esc(solution.solution)}</span></div>` : ''}
-    ${solutionOpen ? `<div class="solution-editor">
-      <label for="solution-${esc(finding.id)}">Manual solution for “${esc(finding.title)}”</label>
-      <textarea class="input" id="solution-${esc(finding.id)}" rows="3" data-solution-input="${esc(finding.id)}" placeholder="Describe the change made, or the evidence showing this finding is resolved.">${esc(state.solutionText || solution?.solution || '')}</textarea>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <button class="btn accent small" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
-        ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
-        <button class="btn small ghost" type="button" data-action="close-solution">Cancel</button>
+    ${solutionOpen ? `<div class="finding-solver">
+      <div class="solver-problem">
+        <span class="stat-card-label">Problem</span>
+        <strong>${esc(finding.title)}</strong>
+        <p>${esc(finding.description || finding.recipe?.summary || 'Review the evidence and choose a fix for this finding.')}</p>
+        ${finding.nodes?.[0]?.html ? `<pre class="solver-code">${esc(truncate(finding.nodes[0].html, 520))}</pre>` : ''}
+      </div>
+      <div class="solver-chat">
+        <label class="sr-only" for="solution-${esc(finding.id)}">Solution, replacement code or instructions for DAXA</label>
+        <textarea class="input" id="solution-${esc(finding.id)}" rows="4" data-solution-input="${esc(finding.id)}" placeholder="Paste the replacement code or describe the solution… or tell DAXA what to change and ask it to resolve the finding.">${esc(state.solutionText || solution?.solution || '')}</textarea>
+        <div class="solver-actions">
+          <button class="btn accent small" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
+          <button class="btn small solver-ai-btn" type="button" data-action="ask-ai-finding" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Ask DAXA to propose a fix for this finding' : 'Wait for the audit scan to finish'}">Ask DAXA to resolve ${icon('spark')}</button>
+          ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
+          <button class="btn small ghost" type="button" data-action="close-solution">Close</button>
+        </div>
+        ${renderFindingAnswer(finding.id)}
       </div>
     </div>` : ''}
   </article>`;
@@ -3962,13 +4007,10 @@ async function applyAllFixes(button = null) {
     toast('The audit is still scanning. Applying fixes unlocks as soon as it finishes.', 'info', 6000);
     return;
   }
-  if (!state.detail.audit.source_root) {
-    toast(REMOTE_BROWSER
-      ? 'This audit has no uploaded source to patch. Start a new audit with pasted HTML, an HTML file, or an uploaded folder.'
-      : 'Link a local source folder in Edit project before applying all fixes.', 'info', 9000);
-    return;
-  }
-  const ok = window.confirm('Global fix will draft every viable automated finding in one proposal. Low/medium-confidence edits pause for your review; high-confidence edits are applied with backup, before/after copies and a verification scan. Continue?');
+  const hasSource = Boolean(state.detail.audit.source_root);
+  const ok = window.confirm(hasSource
+    ? 'Global fix will draft every viable automated finding in one proposal. Low/medium-confidence edits pause for your review; high-confidence edits are applied with backup, before/after copies and a verification scan. Continue?'
+    : 'Global fix will prepare guidance and replacement examples for every finding. This URL audit has no linked source file, so no remote page will be edited. Continue?');
   if (!ok) return;
   state.busy = true;
   setButtonBusy(button, true, 'Drafting…');
@@ -3994,6 +4036,9 @@ async function applyAllFixes(button = null) {
       await refreshWorkflowView(auditId, { showProcess: true });
     } else if (fallback) {
       toast(llmFallbackToast(fallback, { patches: drafted?.patches?.length || 0 }), 'error', 11000);
+      await refreshWorkflowView(auditId, { showProcess: true });
+    } else if (result.guidanceOnly || !hasSource) {
+      toast('Global fix prepared guidance and replacement examples for all findings in Show process. No remote page was edited because this audit has no linked source file.', 'info', 12000);
       await refreshWorkflowView(auditId, { showProcess: true });
     } else {
       toast('No safe source patch was found. Guidance is ready in Show process.', 'info', 8000);
@@ -4025,7 +4070,55 @@ async function waitForAuditCompletion(auditId, timeoutMs = 120000) {
   throw new Error('The audit is still running. Try drafting fixes again once it finishes.');
 }
 
-async function draftFixes(ids, button = null) {
+async function askAiFinding(findingId, button = null, instructions = '') {
+  if (state.busy || !state.detail) return;
+  const auditId = state.detail.audit.id;
+  if (!auditFixesReady()) {
+    toast('The audit is still scanning. DAXA can answer as soon as it finishes.', 'info', 6000);
+    return;
+  }
+  state.busy = true;
+  setButtonBusy(button, true, 'Asking DAXA…');
+  try {
+    const ask = () => api(`/api/audits/${encodeURIComponent(auditId)}/agent/proposals`, {
+      method: 'POST',
+      body: JSON.stringify({ findingIds: [findingId], instructions: instructions || undefined }),
+    });
+    let result;
+    try {
+      result = await ask();
+    } catch (error) {
+      if (!/Wait for the audit to finish before asking for fixes/i.test(error.message || '')) throw error;
+      setButtonBusy(button, true, 'Waiting for audit…');
+      await waitForAuditCompletion(auditId);
+      setButtonBusy(button, true, 'Asking DAXA…');
+      result = await ask();
+    }
+    const proposal = result.proposal || {};
+    const patches = proposal.patches?.length || 0;
+    const snippets = proposal.snippets?.length || 0;
+    state.findingAnswers = { ...(state.findingAnswers || {}), [findingId]: { proposal, at: Date.now() } };
+    state.solutionDraft = findingId;
+    state.solutionText = instructions;
+    const fallback = llmFallbackWarning(proposal);
+    if (fallback) {
+      toast(llmFallbackToast(fallback, { patches }), 'error', 10000);
+    } else if (patches) {
+      toast(`DAXA prepared ${plural(patches, 'source patch', 'source patches')} for this finding. Review the answer below.`, 'success', 7000);
+    } else {
+      toast(`DAXA prepared a ready answer for this finding${snippets ? ` (${plural(snippets, 'guidance item')})` : ''}.`, 'success', 7000);
+    }
+    await loadAudit(auditId, { silent: true });
+  } catch (error) {
+    toast(error.message, 'error', 8000);
+  } finally {
+    state.busy = false;
+    setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
+  }
+}
+
+async function draftFixes(ids, button = null, { instructions = '' } = {}) {
   if (state.busy || !state.detail) return;
   const auditId = state.detail.audit.id;
   if (!auditFixesReady()) {
@@ -4037,7 +4130,7 @@ async function draftFixes(ids, button = null) {
   try {
     const draft = () => api(`/api/audits/${encodeURIComponent(auditId)}/agent/proposals`, {
       method: 'POST',
-      body: JSON.stringify({ findingIds: ids }),
+      body: JSON.stringify({ findingIds: ids, instructions: instructions || undefined }),
     });
     let result;
     try {
@@ -4064,6 +4157,8 @@ async function draftFixes(ids, button = null) {
         : 'Fix plan drafted with guidance only because this audit has no linked source. Review it in Show process.', 'info', 8500);
     }
     state.selected.clear();
+    state.solutionDraft = null;
+    state.solutionText = '';
     closeDrawer();
     await refreshWorkflowView(auditId, { showProcess: true });
   } catch (error) {
@@ -5483,6 +5578,19 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'save-solution') {
     await saveSolution(actionEl.dataset.id, actionEl);
+    return;
+  }
+  if (action === 'ask-ai-finding') {
+    const findingId = actionEl.dataset.id;
+    const textarea = document.querySelector(`[data-solution-input="${CSS.escape(findingId || '')}"]`);
+    const instructions = String(textarea?.value || state.solutionText || '').trim();
+    await askAiFinding(findingId, actionEl, instructions);
+    return;
+  }
+  if (action === 'open-process') {
+    state.showProcess = true;
+    render();
+    setTimeout(() => document.querySelector('.process-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
     return;
   }
   if (action === 'clear-solution') {

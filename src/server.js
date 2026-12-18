@@ -591,6 +591,7 @@ async function handleApi(req, res, url, pathname) {
       findingIds,
       preferLlm: body.useLlm === true ? true : body.useLlm === false ? false : null,
       skillIds: Array.isArray(body.skillIds) ? body.skillIds.map(String) : [],
+      instructions: typeof body.instructions === 'string' ? body.instructions.slice(0, 4000) : '',
     });
     sendJson(res, 201, { proposal });
     return;
