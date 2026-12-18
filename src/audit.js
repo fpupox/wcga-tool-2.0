@@ -173,6 +173,7 @@ async function runAuditJob(audit, { verification = false } = {}) {
     const skippedPages = [];
     const pageRows = [];
     const allFindings = [];
+    let capturedSourceHtml = '';
 
     while (queue.length && scannedUrls.length < maxPages) {
       const url = queue.shift();
@@ -185,6 +186,7 @@ async function runAuditJob(audit, { verification = false } = {}) {
           verification,
         });
         scannedUrls.push(url);
+        if (!capturedSourceHtml && scanned.sourceHtml) capturedSourceHtml = scanned.sourceHtml;
         pageRows.push(...scanned.pageRows);
         allFindings.push(...scanned.findings);
         setProgress(
@@ -219,6 +221,21 @@ async function runAuditJob(audit, { verification = false } = {}) {
       throw new Error(failedPages[0]?.error || 'No pages could be scanned.');
     }
 
+    // Every project, including web-fetched URL audits, gets a local editable
+    // copy of the complete audited page. The project folder then stores both the
+    // audited snapshot and a repository-ready solutions output file.
+    if (audit.source_type === 'url' && !audit.source_root && capturedSourceHtml.trim()) {
+      try {
+        const { saveAuditSourceSnapshot } = await import('./project-store.js');
+        const markup = /^\s*<!doctype/i.test(capturedSourceHtml)
+          ? capturedSourceHtml
+          : `<!DOCTYPE html>\n${capturedSourceHtml}`;
+        audit.source_root = saveAuditSourceSnapshot(audit.id, markup);
+      } catch (error) {
+        appendEvent(audit.id, `Could not archive the audited page locally: ${error.message}`, 'warn');
+      }
+    }
+
     const engineResults = await runCrossEngineValidation({
       audit, source, standard, includeBestPractices, extraEngines,
       pages: pageRows, findings: allFindings,
@@ -238,8 +255,9 @@ async function runAuditJob(audit, { verification = false } = {}) {
     setProgress(audit.id, 100, 'Complete', `Audit complete — ${summary.findingsTotal} findings across ${summary.pageViewCount || summary.pageCount} page view${(summary.pageViewCount || summary.pageCount) === 1 ? '' : 's'}`);
 
     try {
-      const { syncProjectForAudit } = await import('./project-store.js');
+      const { syncProjectForAudit, syncProjectPageFiles } = await import('./project-store.js');
       syncProjectForAudit(audit.id);
+      if (!verification) syncProjectPageFiles(audit.id);
     } catch (error) {
       appendEvent(audit.id, `Project snapshot failed: ${error.message}`, 'error');
     }
@@ -322,6 +340,13 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
       error.accessDenied = true;
       error.statusCode = responseStatus;
       throw error;
+    }
+    let sourceHtml = '';
+    if (audit.source_type === 'url') {
+      try { sourceHtml = await response?.text?.() || ''; } catch { sourceHtml = ''; }
+      if (!sourceHtml.trim()) {
+        try { sourceHtml = await page.content(); } catch { sourceHtml = ''; }
+      }
     }
     const title = await page.title().catch(() => '');
     const linksCollected = await collectLinks(page, page.url()).catch(() => []);
@@ -441,7 +466,7 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
       }
     }
 
-    return { title, links, findings, pageRows };
+    return { title, links, findings, pageRows, sourceHtml };
   } finally {
     await context.close().catch(() => {});
   }

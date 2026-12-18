@@ -1852,7 +1852,8 @@ function renderAuditContent(detail) {
       actions: `<button class="btn" type="button" data-action="reaudit-project" data-id="${esc(audit.id)}">${audit.verificationOf ? 'Run full re-audit' : 'Re-audit'}</button>
         <button class="btn" type="button" data-action="edit-project" data-id="${esc(audit.id)}">${icon('folder')} Edit project</button>
         <button class="btn" type="button" data-action="project-data" data-id="${esc(audit.id)}">${icon('folder')} Project data</button>
-        ${audit.source_type === 'html' ? `<a class="btn" href="/api/audits/${esc(audit.id)}/source" download>Download HTML</a>` : ''}
+        ${audit.source_root ? `<a class="btn" href="/api/audits/${esc(audit.id)}/source" download>Download audited HTML</a>
+        <a class="btn accent" href="/api/audits/${esc(audit.id)}/output" download>Download updated HTML</a>` : ''}
         <details class="export-menu">
           <summary class="btn">Export report <span data-icon="download"></span></summary>
           <div class="export-pop">
@@ -3125,6 +3126,7 @@ function proposalCard(proposal, detail = null) {
         <strong>Local before/after copy</strong>
         <code>${esc(proposal.apply.changeSet.folder)}</code>
         <span class="muted">${plural(proposal.apply.changeSet.filesChanged?.length || 0, 'changed file')} · reviewed/ = before · updated/ = after · manifest.json</span>
+        ${proposal.apply.changeSet.outputPath ? `<span class="muted">Repository output: <code>${esc(proposal.apply.changeSet.outputPath)}</code></span>` : ''}
       </div>` : ''}
       ${proposal.apply?.snapshotError ? `<div class="warning-box">${icon('alert')}<div><strong>Review folder was not created.</strong> ${esc(proposal.apply.snapshotError)}</div></div>` : ''}
     </div>
@@ -4760,12 +4762,15 @@ function renderProjectDataModal() {
       <div class="project-data-body">
         <div class="project-data-path"><span>Project folder</span><code>${esc(project.folder)}</code><button class="btn small ghost" type="button" data-action="copy-project-path" data-path="${esc(project.folder)}">Copy path</button></div>
         ${project.sourceFolder ? `<div class="project-data-path"><span>Source folder</span><code>${esc(project.sourceFolder)}</code><button class="btn small ghost" type="button" data-action="copy-project-path" data-path="${esc(project.sourceFolder)}">Copy path</button></div>` : ''}
+        ${project.pageFiles?.auditedExists ? `<div class="project-data-path"><span>Audited page</span><code>${esc(project.pageFiles.auditedPath)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.audited)}" target="_blank" rel="noopener">Open</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.audited)}" download>Download</a></div>` : ''}
+        ${project.pageFiles?.outputExists ? `<div class="project-data-path"><span>Solutions output</span><code>${esc(project.pageFiles.outputPath)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" target="_blank" rel="noopener">Open</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" download>Download</a></div>` : ''}
         <div class="row">
           <a class="btn accent" href="/api/audits/${esc(auditId)}/project.zip">${icon('download')} Download project ZIP</a>
+          ${project.pageFiles?.outputExists ? `<a class="btn accent" href="/api/audits/${esc(auditId)}/output" download>${icon('download')} Download updated HTML</a>` : ''}
           ${project.sourceType === 'html' ? `<a class="btn" href="/api/audits/${esc(auditId)}/source.zip">${icon('download')} Download source ZIP</a>` : ''}
           <button class="btn" type="button" data-action="edit-project" data-id="${esc(auditId)}">${icon('folder')} Edit source folder</button>
         </div>
-        <p class="hint">Each audit stores a JSON snapshot and a versioned source copy here. Local files use the same name plus a version number, for example <span class="mono">index.1.html</span>. The project ZIP also includes the audit evidence folders.</p>
+        <p class="hint">Each audit stores the complete audited page under <span class="mono">audited/&lt;audit-id&gt;/index.html</span> and a repository-ready solutions file under <span class="mono">output/&lt;audit-id&gt;/index.html</span>, plus source versions and audit snapshots. Apply fixes to update the output file; manually upload it to your repository.</p>
         <h3>Source versions</h3>
         <div class="project-data-table"><table><thead><tr><th>File</th><th>Version</th><th>Audit</th></tr></thead><tbody>${versionRows}</tbody></table></div>
         <h3>Audit snapshots</h3>

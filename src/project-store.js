@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AUDIT_DATA_DIR, BACKUP_DIR, PROJECTS_DIR } from './config.js';
-import { getAudit, getFindings, getManualChecks, getPages, getProposals, listAudits } from './db.js';
+import {
+  appendEvent, getAudit, getAuditOutcome, getFindingSolutions, getFindings, getManualChecks, getPages, getProposals,
+  listAudits, updateAudit,
+} from './db.js';
 import { slugify } from './util.js';
 import { createZip } from './zip.js';
 
@@ -242,7 +245,177 @@ function projectView(folder, project, audit) {
 }
 
 export function getProjectData(auditId) {
-  return syncProjectForAudit(auditId);
+  const project = syncProjectForAudit(auditId);
+  const audit = getAudit(auditId);
+  if (!audit) return project;
+  const auditedRel = `audited/${audit.id}/index.html`;
+  const outputRel = `output/${audit.id}/index.html`;
+  const auditedPath = path.join(project.folder, 'audited', audit.id, 'index.html');
+  const outputPath = path.join(project.folder, 'output', audit.id, 'index.html');
+  return {
+    ...project,
+    pageFiles: {
+      auditId: audit.id,
+      audited: auditedRel,
+      output: outputRel,
+      manifest: `output/${audit.id}/manifest.json`,
+      auditedPath,
+      outputPath,
+      auditedExists: fs.existsSync(auditedPath),
+      outputExists: fs.existsSync(outputPath),
+    },
+  };
+}
+
+export function saveAuditSourceSnapshot(auditId, html) {
+  const audit = getAudit(auditId);
+  if (!audit) throw new Error('Audit not found.');
+  const markup = String(html || '');
+  if (!markup.trim()) throw new Error('The audited page returned no HTML to archive.');
+  const root = path.join(AUDIT_DATA_DIR, auditId, 'source');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.html'), markup, 'utf8');
+  updateAudit(auditId, { source_root: root });
+  appendEvent(auditId, `Saved the complete audited page locally at ${root}/index.html.`, 'info');
+  return root;
+}
+
+const pendingUrlSnapshots = new Map();
+
+/**
+ * Archive a fetched URL page locally so every project has an editable page file
+ * even when it was not uploaded. Existing completed URL audits are backfilled
+ * lazily when opened.
+ */
+export async function ensureUrlAuditSnapshot(audit) {
+  if (!audit || audit.source_type !== 'url') return audit?.source_root || null;
+  if (audit.source_root && fs.existsSync(path.join(audit.source_root, 'index.html'))) return audit.source_root;
+  const existingPath = path.join(AUDIT_DATA_DIR, audit.id, 'source', 'index.html');
+  if (fs.existsSync(existingPath)) {
+    const root = path.dirname(existingPath);
+    updateAudit(audit.id, { source_root: root });
+    return root;
+  }
+  if (pendingUrlSnapshots.has(audit.id)) return pendingUrlSnapshots.get(audit.id);
+  const task = (async () => {
+    let response;
+    try {
+      response = await fetch(audit.source, {
+        redirect: 'follow',
+        headers: {
+          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'user-agent': 'Mozilla/5.0 (compatible; WCGA-Tool/2.0; +https://wcag-daxsoft.vercel.app)',
+        },
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (error) {
+      appendEvent(audit.id, `Could not archive the audited page locally: ${error?.message || error}`, 'warn');
+      throw error;
+    }
+    if (!response.ok) {
+      const error = new Error(`The page returned HTTP ${response.status} while archiving.`);
+      appendEvent(audit.id, `Could not archive the audited page locally: ${error.message}`, 'warn');
+      throw error;
+    }
+    const html = await response.text();
+    const root = saveAuditSourceSnapshot(audit.id, html);
+    return root;
+  })().finally(() => pendingUrlSnapshots.delete(audit.id));
+  pendingUrlSnapshots.set(audit.id, task);
+  return task;
+}
+
+/**
+ * Create the per-audit local page folders inside the project folder:
+ *   audited/<auditId>/index.html  — exact page/source snapshot that was audited
+ *   output/<auditId>/index.html   — solutions-applied file ready for a repository
+ * Existing files are never overwritten here; output is updated after applying fixes.
+ */
+export function syncProjectPageFiles(auditId) {
+  const audit = getAudit(auditId);
+  if (!audit) return null;
+  if (audit.verificationOf || audit.verification_of) return null;
+  const project = syncProjectForAudit(auditId);
+  const entry = entryFileFor(audit);
+  if (!entry) return null;
+  const auditedDir = path.join(project.folder, 'audited', audit.id);
+  const outputDir = path.join(project.folder, 'output', audit.id);
+  fs.mkdirSync(auditedDir, { recursive: true });
+  fs.mkdirSync(outputDir, { recursive: true });
+  const auditedFile = path.join(auditedDir, 'index.html');
+  const outputFile = path.join(outputDir, 'index.html');
+  if (!fs.existsSync(auditedFile)) {
+    fs.copyFileSync(entry, auditedFile);
+    fs.writeFileSync(path.join(auditedDir, 'manifest.json'), JSON.stringify({
+      projectName: projectDisplayName(rootAuditFor(audit) || audit),
+      auditId: audit.id,
+      sourceType: audit.source_type,
+      source: audit.source,
+      archivedAt: new Date().toISOString(),
+      entry: path.basename(entry),
+      file: 'index.html',
+      note: 'Complete audited page snapshot archived locally before solutions were applied.',
+    }, null, 2), 'utf8');
+  }
+  if (!fs.existsSync(outputFile)) fs.copyFileSync(auditedFile, outputFile);
+  syncProjectOutputFile(auditId);
+  return {
+    audited: `audited/${audit.id}/index.html`,
+    output: `output/${audit.id}/index.html`,
+    auditedPath: auditedFile,
+    outputPath: outputFile,
+    folder: project.folder,
+  };
+}
+
+/** Refresh the repository-ready output file and its manifest with applied solutions. */
+export function syncProjectOutputFile(auditId) {
+  const audit = getAudit(auditId);
+  if (!audit) return null;
+  if (audit.verificationOf || audit.verification_of) return null;
+  const entry = entryFileFor(audit);
+  if (!entry) return null;
+  const project = syncProjectForAudit(auditId);
+  const outputDir = path.join(project.folder, 'output', audit.id);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const outputFile = path.join(outputDir, 'index.html');
+  fs.copyFileSync(entry, outputFile);
+  const solutions = [...getFindingSolutions(audit.id).values()].map((row) => ({
+    findingId: row.finding_id,
+    status: row.status,
+    solution: row.solution || '',
+    updatedAt: row.updated_at,
+  }));
+  const outcome = getAuditOutcome(audit.id);
+  const proposals = getProposals(audit.id)
+    .filter((proposal) => ['applied', 'verifying', 'verified', 'needs-review', 'rolled-back'].includes(proposal.status))
+    .map((proposal) => ({
+      id: proposal.id,
+      status: proposal.status,
+      summary: proposal.summary || '',
+      appliedAt: proposal.apply?.appliedAt || null,
+      rolledBackAt: proposal.apply?.rolledBackAt || null,
+      changeSet: proposal.apply?.changeSet?.relative || null,
+    }));
+  fs.writeFileSync(path.join(outputDir, 'manifest.json'), JSON.stringify({
+    projectName: projectDisplayName(rootAuditFor(audit) || audit),
+    auditId: audit.id,
+    sourceType: audit.source_type,
+    source: audit.source,
+    generatedAt: new Date().toISOString(),
+    outputFile: 'index.html',
+    auditedSnapshot: `../../audited/${audit.id}/index.html`,
+    manualSolutions: solutions,
+    outcome: outcome ? { solvedAt: outcome.solved_at, note: outcome.note || '' } : null,
+    changes: proposals,
+    note: 'index.html is the repository-ready page with approved source solutions applied. Manual solutions are listed in this manifest.',
+  }, null, 2), 'utf8');
+  return {
+    output: `output/${audit.id}/index.html`,
+    manifest: `output/${audit.id}/manifest.json`,
+    outputPath: outputFile,
+    folder: project.folder,
+  };
 }
 
 function dateFolderStamp(date = new Date()) {
@@ -308,6 +481,8 @@ export function createChangeSetSnapshot({ audit, proposal, result }) {
     note: 'reviewed contains the source before this change set; updated contains the source after the change set.',
   };
   fs.writeFileSync(path.join(setAbs, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  let outputInfo = null;
+  try { outputInfo = syncProjectOutputFile(audit.id); } catch { /* output refresh is best-effort after the change is written */ }
   return {
     name: folderName,
     folder: setAbs,
@@ -315,6 +490,8 @@ export function createChangeSetSnapshot({ audit, proposal, result }) {
     reviewed: `${relative}/reviewed`,
     updated: `${relative}/updated`,
     manifest: `${relative}/manifest.json`,
+    output: outputInfo?.output || null,
+    outputPath: outputInfo?.outputPath || null,
     filesChanged: result.files || [],
     createdAt,
   };

@@ -23,7 +23,10 @@ import {
 import { buildReportCsv, buildReportHtml, buildReportJson, buildReportPdf, reportFilename } from './report.js';
 import { authenticateRequest, authConfigured, authRequired, canAccessAudit } from './auth.js';
 import { deleteAuditFromCloud, scheduleAuditSync, startCloudSync } from './cloud-sync.js';
-import { getProjectData, getProjectFile, getProjectZip, getSourceZip, rootAuditFor, syncAllProjects, syncProjectForAudit } from './project-store.js';
+import {
+  ensureUrlAuditSnapshot, getProjectData, getProjectFile, getProjectZip, getSourceZip, rootAuditFor, syncAllProjects,
+  syncProjectForAudit, syncProjectOutputFile, syncProjectPageFiles,
+} from './project-store.js';
 import { failVerificationForAudit } from './verification.js';
 import { CRITERIA_BY_ID } from './wcag.js';
 import { AUDIT_PROFILES, getProfile, getRequirementById } from './profiles.js';
@@ -246,6 +249,9 @@ async function handleApi(req, res, url, pathname) {
 
   const auditMatch = /^\/api\/audits\/([^/]+)$/.exec(pathname);
   if (auditMatch && method === 'GET') {
+    const existing = getAudit(auditMatch[1]);
+    if (!existing) { sendError(res, 404, 'Audit not found'); return; }
+    await snapshotAuditIfNeeded(existing);
     const detail = buildAuditDetail(auditMatch[1]);
     if (!detail) { sendError(res, 404, 'Audit not found'); return; }
     const status = auditStatusPayload(auditMatch[1]);
@@ -346,9 +352,11 @@ async function handleApi(req, res, url, pathname) {
 
   const projectMatch = /^\/api\/audits\/([^/]+)\/project$/.exec(pathname);
   if (projectMatch && method === 'GET') {
-    const audit = getAudit(projectMatch[1]);
+    let audit = getAudit(projectMatch[1]);
     if (!audit) { sendError(res, 404, 'Audit not found'); return; }
+    audit = await snapshotAuditIfNeeded(audit);
     try {
+      if (!audit.verificationOf) syncProjectPageFiles(audit.id);
       sendJson(res, 200, { project: getProjectData(audit.id) });
     } catch (error) {
       sendError(res, 500, error.message);
@@ -371,12 +379,9 @@ async function handleApi(req, res, url, pathname) {
 
   const sourceMatch = /^\/api\/audits\/([^/]+)\/source$/.exec(pathname);
   if (sourceMatch && method === 'GET') {
-    const audit = getAudit(sourceMatch[1]);
+    let audit = getAudit(sourceMatch[1]);
     if (!audit) { sendError(res, 404, 'Audit not found'); return; }
-    if (audit.source_type !== 'html') {
-      sendError(res, 400, 'The source download is only available for pasted HTML audits.');
-      return;
-    }
+    audit = await snapshotAuditIfNeeded(audit);
     if (!audit.source_root) { sendError(res, 404, 'Source not found'); return; }
     let file;
     try {
@@ -386,8 +391,25 @@ async function handleApi(req, res, url, pathname) {
       return;
     }
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { sendError(res, 404, 'Source not found'); return; }
-    const filename = `${slugify(audit.projectName || 'patched-source')}.html`;
+    const filename = `${slugify(audit.projectName || 'audited-page')}.html`;
     sendBuffer(res, 200, fs.readFileSync(file), 'text/html; charset=utf-8', filename);
+    return;
+  }
+
+  const outputMatch = /^\/api\/audits\/([^/]+)\/output$/.exec(pathname);
+  if (outputMatch && method === 'GET') {
+    let audit = getAudit(outputMatch[1]);
+    if (!audit) { sendError(res, 404, 'Audit not found'); return; }
+    audit = await snapshotAuditIfNeeded(audit);
+    try {
+      const output = syncProjectOutputFile(audit.id);
+      if (!output) { sendError(res, 404, 'No output file is available for this audit.'); return; }
+      const file = getProjectFile(audit.id, output.output);
+      const filename = `${slugify(audit.projectName || 'updated-page')}-updated.html`;
+      sendBuffer(res, 200, fs.readFileSync(file.file), 'text/html; charset=utf-8', filename);
+    } catch (error) {
+      sendError(res, 404, error.message);
+    }
     return;
   }
 
@@ -411,6 +433,7 @@ async function handleApi(req, res, url, pathname) {
     const refreshed = buildAuditDetail(audit.id);
     if (refreshed?.workflow?.completed && !refreshed.workflow.allResolved) clearAuditOutcome(audit.id);
     const workflow = refreshed?.workflow || null;
+    try { syncProjectOutputFile(audit.id); } catch { /* output manifest refresh is best-effort */ }
     scheduleAuditSync(audit.id);
     sendJson(res, 200, { saved: method !== 'DELETE', findingId: finding.id, workflow });
     return;
@@ -434,6 +457,7 @@ async function handleApi(req, res, url, pathname) {
       appendEvent(audit.id, 'Marked every finding as resolved in the review workflow.', 'info');
     }
     const workflow = buildAuditDetail(audit.id)?.workflow || null;
+    try { syncProjectOutputFile(audit.id); } catch { /* output manifest refresh is best-effort */ }
     scheduleAuditSync(audit.id);
     sendJson(res, 200, { workflow });
     return;
@@ -941,6 +965,21 @@ async function createAuditFromRequest(body, userId = null) {
 function withStatus(error, statusCode) {
   error.statusCode = statusCode;
   return error;
+}
+
+async function snapshotAuditIfNeeded(audit) {
+  if (!audit || audit.source_type !== 'url' || audit.status !== 'complete' || audit.source_root) return audit;
+  try {
+    const root = await ensureUrlAuditSnapshot(audit);
+    if (!root) return audit;
+    try {
+      syncProjectForAudit(audit.id);
+      if (!audit.verificationOf) syncProjectPageFiles(audit.id);
+    } catch { /* project folder sync is best-effort */ }
+    return getAudit(audit.id) || { ...audit, source_root: root };
+  } catch {
+    return audit;
+  }
 }
 
 function requireAudit(res, id) {
