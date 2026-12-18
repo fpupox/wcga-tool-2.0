@@ -4329,6 +4329,7 @@ async function saveSolution(findingId, button) {
   } finally {
     state.busy = false;
     setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
   }
 }
 
@@ -4349,6 +4350,7 @@ async function clearSolution(findingId, button) {
   } finally {
     state.busy = false;
     setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
   }
 }
 
@@ -4367,6 +4369,7 @@ async function markSolved(button) {
   } finally {
     state.busy = false;
     setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
   }
 }
 
@@ -4385,6 +4388,7 @@ async function reopenAudit(button) {
   } finally {
     state.busy = false;
     setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
   }
 }
 
@@ -4416,6 +4420,7 @@ async function reverseChanges(button) {
   } finally {
     state.busy = false;
     setButtonBusy(button, false);
+    if (state.route.name === 'audit' && state.detail) render();
   }
 }
 
