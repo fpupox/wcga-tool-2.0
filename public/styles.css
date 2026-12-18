@@ -1732,3 +1732,9 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
 .commit-head .chip { font-size: 8px; }
 .commit-head time { margin-left: auto; color: var(--muted); font: 8.5px/1.2 var(--font-mono); }
 .commit-list p { margin: 3px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; white-space: pre-wrap; }
+
+.solver-chat.has-answer .solver-answer { order: 1; margin-top: 0; }
+.solver-chat.has-answer .solver-actions { order: 2; margin-top: 2px; }
+.solver-chat.has-answer .solver-history { order: 3; }
+.solver-chat.has-answer .solver-save-hint { display: none; }
+.solver-chat.has-answer .solver-save-btn { box-shadow: 0 8px 20px -10px rgba(47, 75, 255, .45); }

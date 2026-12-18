@@ -2226,6 +2226,7 @@ function findingRow(finding) {
   const fixesReady = auditFixesReady();
   const solutionOpen = state.solutionDraft === finding.id;
   const solution = finding.manualSolution;
+  const hasAnswer = Boolean(state.findingAnswers?.[finding.id]?.proposal);
   const search = `${finding.title} ${finding.rule_id} ${(finding.wcag || []).join(' ')} ${page?.route || ''} ${finding.severity} ${finding.layer}`.toLowerCase();
   const wcag = (finding.wcag || []).slice(0, 3).map((sc) => `<span class="chip wcag">WCAG ${esc(sc)}</span>`).join('');
   return `<article class="finding-row" data-severity="${esc(finding.severity)}" data-layer="${esc(finding.layer)}" data-device="${esc(page?.viewport || 'desktop')}" data-search="${esc(search)}" data-finding-row="${esc(finding.id)}">
@@ -2263,13 +2264,13 @@ function findingRow(finding) {
         <p>${esc(finding.description || finding.recipe?.summary || 'Review the evidence and choose a fix for this finding.')}</p>
         ${finding.nodes?.[0]?.html ? `<pre class="solver-code">${esc(truncate(finding.nodes[0].html, 520))}</pre>` : ''}
       </div>
-      <div class="solver-chat">
+      <div class="solver-chat ${hasAnswer ? 'has-answer' : ''}">
         <label class="sr-only" for="solution-${esc(finding.id)}">Solution, replacement code or instructions for DAXA</label>
-        <textarea class="input" id="solution-${esc(finding.id)}" rows="4" data-solution-input="${esc(finding.id)}" placeholder="Paste the replacement code or describe the solution… or tell DAXA what to change and ask it to resolve the finding.">${esc(state.solutionText || solution?.solution || '')}</textarea>
+        <textarea class="input" id="solution-${esc(finding.id)}" rows="4" ${hasAnswer ? 'hidden' : ''} data-solution-input="${esc(finding.id)}" placeholder="Paste the replacement code or describe the solution… or tell DAXA what to change and ask it to resolve the finding.">${esc(state.solutionText || solution?.solution || '')}</textarea>
         <div class="solver-actions">
           <button class="btn accent solver-save-btn" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
           <div class="solver-secondary-actions">
-            <button class="btn small solver-ai-btn" type="button" data-action="ask-ai-finding" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Ask DAXA to propose a fix for this finding' : 'Wait for the audit scan to finish'}">Ask DAXA to resolve ${icon('spark')}</button>
+            <button class="btn small solver-ai-btn" type="button" data-action="ask-ai-finding" data-id="${esc(finding.id)}" ${fixesReady && !hasAnswer ? '' : 'disabled'} ${hasAnswer ? 'hidden' : ''} title="${fixesReady ? 'Ask DAXA to propose a fix for this finding' : 'Wait for the audit scan to finish'}">Ask DAXA to resolve ${icon('spark')}</button>
             ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
             <button class="btn small ghost" type="button" data-action="close-solution">Close</button>
           </div>
