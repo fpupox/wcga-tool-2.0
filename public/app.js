@@ -1086,7 +1086,7 @@ function render() {
   updateBulkbar();
   updateManualProgressDom();
   if (main.querySelector('.workflow-modal')) {
-    setTimeout(() => main.querySelector('.workflow-modal-close')?.focus({ preventScroll: true }), 60);
+    setTimeout(() => main.querySelector('.workflow-modal [data-action="close-workflow-modal"]')?.focus({ preventScroll: true }), 60);
   }
   if (route.name === 'audit') startAgentPolling();
   if (state.focusAfterRender) {
@@ -1951,7 +1951,7 @@ function findingWorkflowBadge(finding) {
   return '';
 }
 
-function renderWorkflowSummary(detail) {
+function renderWorkflowSummary(detail, { modal = false } = {}) {
   const wf = detail.workflow || { total: detail.findings.length, solved: 0, remaining: detail.findings.length, allResolved: false, completed: false };
   const findings = detail.findings;
   const fixesReady = auditFixesReady();
@@ -1981,7 +1981,7 @@ function renderWorkflowSummary(detail) {
       <li class="${active.length ? 'done' : ''}"><span>3</span><div><strong>Check before &amp; after</strong><small>Every applied edit creates a local reviewed/ and updated/ copy and runs a targeted verification scan.</small></div></li>
       <li class="${wf.completed ? 'done' : ''}"><span>4</span><div><strong>Mark solved or reverse</strong><small>When every finding is resolved, mark the workflow done. You can still review or reverse changes.</small></div></li>
     </ol>
-    <div class="workflow-actions">
+    ${modal ? '' : `<div class="workflow-actions">
       <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Global fix needs uploaded HTML or folder source to patch code'}">Global fix ${icon('spark')}</button>
       ${!hasSource && findings.length ? '<span class="chip soft">Global fix needs uploaded source</span>' : ''}
       <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
@@ -1989,7 +1989,7 @@ function renderWorkflowSummary(detail) {
       ${drafts.length ? `<button class="chip warning-chip" type="button" data-action="toggle-process">${plural(drafts.length, 'draft plan')} ready · review in process</button>` : ''}
       ${verifying.length ? '<span class="chip best-practice">Verification scan running…</span>' : ''}
       ${propsStatusNeedsReview(active) ? `<button class="chip warning-chip" type="button" data-action="toggle-process">Verification needs review</button>` : ''}
-    </div>
+    </div>`}
     ${wf.allResolved && !wf.completed ? `<div class="workflow-ready">
       <div><strong>All findings are resolved.</strong><span>Review the changes, then mark this audit workflow as solved.</span></div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -2007,7 +2007,7 @@ function propsStatusNeedsReview(proposals) {
 }
 
 function workflowIntroKey(auditId) {
-  return `wcga.workflow-intro-seen.${auditId}`;
+  return `wcga.workflow-intro-seen.v2.${auditId}`;
 }
 
 function workflowIntroSeen(auditId) {
@@ -2037,8 +2037,7 @@ function renderWorkflowIntroModal(detail) {
   if (!workflowIntroVisible(detail)) return '';
   return `<div class="workflow-modal-backdrop" data-action="close-workflow-modal">
     <div class="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
-      <button class="icon-button close workflow-modal-close" type="button" data-action="close-workflow-modal" aria-label="Close review guide">${icon('close')}</button>
-      ${renderWorkflowSummary(detail)}
+      ${renderWorkflowSummary(detail, { modal: true })}
       <div class="workflow-modal-foot">
         <button class="btn accent" type="button" data-action="close-workflow-modal">Got it — show findings</button>
       </div>

@@ -1582,13 +1582,6 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
   box-shadow: none;
   padding: 28px 30px 22px;
 }
-.workflow-modal-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  z-index: 2;
-  background: var(--surface);
-}
 .workflow-modal-foot {
   display: flex;
   justify-content: flex-end;
