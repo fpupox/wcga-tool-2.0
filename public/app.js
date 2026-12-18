@@ -1086,7 +1086,7 @@ function render() {
   updateBulkbar();
   updateManualProgressDom();
   if (main.querySelector('.workflow-modal')) {
-    setTimeout(() => main.querySelector('.workflow-modal-close')?.focus(), 60);
+    setTimeout(() => main.querySelector('.workflow-modal-close')?.focus({ preventScroll: true }), 60);
   }
   if (route.name === 'audit') startAgentPolling();
   if (state.focusAfterRender) {
@@ -1880,7 +1880,8 @@ function renderAuditContent(detail) {
       <div class="audit-profile-scope"><span class="stat-card-label">Scope</span><span>${esc(audit.summary?.scope || 'Web content and web applications')}</span></div>
     </div>
     ${tabHtml}
-  </div>`;
+  </div>
+  ${tab === 'findings' ? renderWorkflowIntroModal(detail) : ''}`;
 }
 
 function renderSummaryStrip(detail) {
@@ -2032,6 +2033,19 @@ function workflowIntroVisible(detail) {
   return !workflowIntroSeen(auditId);
 }
 
+function renderWorkflowIntroModal(detail) {
+  if (!workflowIntroVisible(detail)) return '';
+  return `<div class="workflow-modal-backdrop" data-action="close-workflow-modal">
+    <div class="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
+      <button class="icon-button close workflow-modal-close" type="button" data-action="close-workflow-modal" aria-label="Close review guide">${icon('close')}</button>
+      ${renderWorkflowSummary(detail)}
+      <div class="workflow-modal-foot">
+        <button class="btn accent" type="button" data-action="close-workflow-modal">Got it — show findings</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderCompletedClean(detail) {
   const wf = detail.workflow || {};
   const findings = detail.findings;
@@ -2084,19 +2098,9 @@ function renderFindingsTab(detail) {
   const selectedCount = state.selected.size;
   const fixesReady = auditFixesReady();
   const hasSource = Boolean(detail.audit?.source_root);
-  const showIntro = workflowIntroVisible(detail);
   const deviceCounts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map((device) => [device, findings.filter((finding) => finding.page?.viewport === device).length]));
   return `<section aria-labelledby="findings-heading">
     <h2 class="sr-only" id="findings-heading">Findings and solutions</h2>
-    ${showIntro ? `<div class="workflow-modal-backdrop" data-action="close-workflow-modal">
-      <div class="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
-        <button class="icon-button close workflow-modal-close" type="button" data-action="close-workflow-modal" aria-label="Close review guide">${icon('close')}</button>
-        ${renderWorkflowSummary(detail)}
-        <div class="workflow-modal-foot">
-          <button class="btn accent" type="button" data-action="close-workflow-modal">Got it — show findings</button>
-        </div>
-      </div>
-    </div>` : ''}
     ${renderProcessPanel(detail)}
     <div class="section-head findings-head">
       <div>
