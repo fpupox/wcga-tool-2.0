@@ -170,6 +170,7 @@ async function runAuditJob(audit, { verification = false } = {}) {
     const seen = new Set(queue);
     const scannedUrls = [];
     const failedPages = [];
+    const skippedPages = [];
     const pageRows = [];
     const allFindings = [];
 
@@ -197,6 +198,18 @@ async function runAuditJob(audit, { verification = false } = {}) {
           pruneQueue(queue, seen, scanned.links, maxPages, scannedUrls.length);
         }
       } catch (error) {
+        if (error.accessDenied) {
+          // Access-denied pages (401/403) are not public audit targets. Skip
+          // them instead of producing misleading findings for a login wall or
+          // forbidden error document. If the seed itself is denied, stop with
+          // a clear explanation because there is nothing public to audit.
+          if (!scannedUrls.length) {
+            throw new Error(`The target returned HTTP ${error.statusCode} (access denied). It was not audited because the page is not publicly accessible.`);
+          }
+          skippedPages.push({ url, status: error.statusCode, message: error.message });
+          appendEvent(audit.id, `Skipped ${url}: HTTP ${error.statusCode} access denied (page is not publicly accessible).`, 'info');
+          continue;
+        }
         failedPages.push({ url, error: error.message });
         appendEvent(audit.id, `Could not scan ${url}: ${error.message}`, 'error');
       }
@@ -214,7 +227,7 @@ async function runAuditJob(audit, { verification = false } = {}) {
     setProgress(audit.id, 80, 'Building review', 'Summarizing findings and coverage');
     const summary = buildSummary({
       audit, pages: pageRows, findings: allFindings, standard, coverage,
-      started, scannedUrls, failedPages, engines: engineResults,
+      started, scannedUrls, failedPages, skippedPages, engines: engineResults,
     });
     updateAudit(audit.id, {
       status: 'complete',
@@ -302,7 +315,14 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
     network.errors.push({ url: value, type: response.request().resourceType(), status: response.status() });
   });
   try {
-    await loadPage(page, url);
+    const response = await loadPage(page, url);
+    const responseStatus = response?.status() || 0;
+    if (responseStatus === 401 || responseStatus === 403) {
+      const error = new Error(`HTTP ${responseStatus} ${responseStatus === 401 ? 'Unauthorized' : 'Forbidden'} — access denied`);
+      error.accessDenied = true;
+      error.statusCode = responseStatus;
+      throw error;
+    }
     const title = await page.title().catch(() => '');
     const linksCollected = await collectLinks(page, page.url()).catch(() => []);
     links = linksCollected;
@@ -608,7 +628,7 @@ function safeRoute(url) {
   } catch { return url; }
 }
 
-function buildSummary({ audit, pages, findings, standard, coverage, started, scannedUrls, failedPages, engines = [] }) {
+function buildSummary({ audit, pages, findings, standard, coverage, started, scannedUrls, failedPages, skippedPages = [], engines = [] }) {
   const profile = getProfile(audit.profile, standard);
   const interactionStates = pages.filter((page) => page.meta?.interaction).length;
   const networkIssueCount = pages.reduce((total, page) => total + (page.meta?.network?.count || 0), 0);
@@ -662,6 +682,8 @@ function buildSummary({ audit, pages, findings, standard, coverage, started, sca
     engines,
     scannedUrls,
     failedPages,
+    skippedPages,
+    skippedAccessDenied: skippedPages.length,
     findingsTotal: findings.length,
     confirmedFindings: findings.filter((f) => f.severity !== 'review').length,
     reviewFindings: findings.filter((f) => f.severity === 'review').length,

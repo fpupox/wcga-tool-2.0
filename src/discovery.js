@@ -23,10 +23,20 @@ export async function discoverPages(startUrl, { maxPages = 30, maxDepth = 2 } = 
     const seen = new Set([startUrl]);
     const pages = [];
     const failures = [];
+    const accessDenied = [];
     while (queue.length && pages.length < limit) {
       const current = queue.shift();
       try {
-        await loadPage(page, current.url, { waitMs: 180 });
+        const response = await loadPage(page, current.url, { waitMs: 180 });
+        const status = response?.status() || 0;
+        if (status === 401 || status === 403) {
+          accessDenied.push({
+            url: current.url,
+            status,
+            message: `HTTP ${status} ${status === 401 ? 'Unauthorized' : 'Forbidden'} — skipped because the page is not publicly accessible.`,
+          });
+          continue;
+        }
         const finalUrl = page.url();
         const title = await page.title().catch(() => '');
         const links = await collectLinks(page, finalUrl).catch(() => []);
@@ -53,6 +63,7 @@ export async function discoverPages(startUrl, { maxPages = 30, maxDepth = 2 } = 
       count: pages.length,
       truncated: Boolean(queue.length),
       failures,
+      accessDenied,
       limit,
     };
   } finally {

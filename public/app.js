@@ -1861,6 +1861,7 @@ function renderAuditContent(detail) {
           </div>
         </details>`,
     })}
+    ${summary.skippedAccessDenied ? `<div class="warning-box" style="display:flex;align-items:center;gap:10px"><span>${icon('alert')}</span><div><strong>${plural(summary.skippedAccessDenied, 'access-denied page')} skipped.</strong> Pages that returned HTTP 401 or 403 were not audited because they are not publicly accessible.${summary.skippedPages?.length ? ` Skipped: ${summary.skippedPages.slice(0, 4).map((item) => esc(item.url)).join(', ')}${summary.skippedPages.length > 4 ? '…' : ''}` : ''}</div></div>` : ''}
     ${audit.verificationOf ? `<div class="warning-box" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       ${icon('alert')}
       <div style="flex:1;min-width:240px"><strong>This is a targeted verification scan, not a full audit.</strong> It checks whether the applied patch cleared its targets. Run a separate full re-audit from the patched source to inspect all changes, remaining findings and manual-review items.</div>
