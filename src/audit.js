@@ -10,7 +10,7 @@ import {
   newPage, resolveNodeEvidence, runAxe, summarizeAxe, collectLinks,
 } from './browser.js';
 import {
-  buildNetworkFinding, collectTypography, countVisibleDialogs, discoverInteractionTargets,
+  buildNetworkFinding, collectInspectionSnapshot, collectTypography, countVisibleDialogs, discoverInteractionTargets,
   readInteractionState, runAccessibilityTreeChecks, runDomChecks, runReflowCheck,
 } from './checks.js';
 import { criteriaForStandard } from './wcag.js';
@@ -375,6 +375,9 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
         try {
           meta.typography = await collectTypography(page);
         } catch { /* typography review is best-effort */ }
+        try {
+          meta.inspection = await collectInspectionSnapshot(page);
+        } catch { /* inspect-tool inventory is best-effort */ }
       }
 
       if (viewportName === 'desktop') {

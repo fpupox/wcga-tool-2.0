@@ -374,12 +374,38 @@ export async function collectTypography(page) {
         entry.count += 1;
         if (size) entry.sizes.add(size);
       }
+      const paragraphMetrics = [];
+      for (const el of [...document.querySelectorAll('p')].filter((node) => visible(node)).slice(0, 140)) {
+        const text = textOf(el);
+        if (text.length < 30) continue;
+        const style = styleOf(el);
+        const rect = el.getBoundingClientRect();
+        if (!style.fontSize || !rect.width) continue;
+        paragraphMetrics.push({
+          width: rect.width,
+          fontSize: style.fontSize,
+          lineHeight: style.lineHeight,
+          approximateCharactersPerLine: rect.width / (style.fontSize * 0.5),
+          textAlign: getComputedStyle(el).textAlign,
+        });
+      }
+      const averageCharactersPerLine = paragraphMetrics.length
+        ? paragraphMetrics.reduce((sum, item) => sum + item.approximateCharactersPerLine, 0) / paragraphMetrics.length
+        : null;
+      const paragraphStats = paragraphMetrics.length ? {
+        sampleCount: paragraphMetrics.length,
+        averageCharactersPerLine: Math.round(averageCharactersPerLine * 10) / 10,
+        justifiedCount: paragraphMetrics.filter((item) => item.textAlign === 'justify').length,
+        longLineCount: paragraphMetrics.filter((item) => item.approximateCharactersPerLine > 80).length,
+        shortLineCount: paragraphMetrics.filter((item) => item.approximateCharactersPerLine < 30).length,
+      } : null;
       return {
         collectedAt: Date.now(),
         body: bodyStyle,
         headings,
         sampled,
         smallTextCount,
+        paragraphStats,
         fontFamilies: [...familyCounts.values()]
           .map((item) => ({ family: item.family, count: item.count, sizes: [...item.sizes].sort((a, b) => a - b) }))
           .sort((a, b) => b.count - a.count)
@@ -388,6 +414,116 @@ export async function collectTypography(page) {
           .map(([size, count]) => ({ size, count }))
           .sort((a, b) => b.count - a.count)
           .slice(0, 18),
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Collect DOM inventory for the inspect tools (alt text, language, landmarks, touch targets, focus order). */
+export async function collectInspectionSnapshot(page) {
+  try {
+    return await page.evaluate(() => {
+      const visible = (el) => {
+        if (!el) return false;
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden'
+          && Number(style.opacity) > 0 && rect.width > 0 && rect.height > 0;
+      };
+      const textOf = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const selectorOf = (el) => {
+        if (el.id) return `#${el.id}`;
+        const tag = el.tagName.toLowerCase();
+        const classes = [...el.classList].slice(0, 2).map((name) => `.${name}`).join('');
+        return `${tag}${classes}`;
+      };
+      const imageEls = [...document.querySelectorAll('img')].filter(visible);
+      const images = {
+        total: imageEls.length,
+        withAlt: 0,
+        emptyAlt: 0,
+        missingAlt: 0,
+        samples: [],
+      };
+      for (const img of imageEls) {
+        const hasAlt = img.hasAttribute('alt');
+        const alt = hasAlt ? img.getAttribute('alt') || '' : null;
+        if (!hasAlt) images.missingAlt += 1;
+        else if (!alt.trim()) images.emptyAlt += 1;
+        else images.withAlt += 1;
+        if (images.samples.length < 24) {
+          images.samples.push({
+            alt: alt?.trim() ? alt.trim().slice(0, 140) : '',
+            missing: !hasAlt,
+            decorative: hasAlt && !alt.trim(),
+            selector: selectorOf(img),
+            src: String(img.currentSrc || img.src || '').slice(0, 120),
+          });
+        }
+      }
+      const headingEls = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((el) => visible(el) && textOf(el));
+      const headings = headingEls.slice(0, 80).map((el) => ({
+        level: Number(el.tagName.slice(1)),
+        text: textOf(el).slice(0, 120),
+        selector: selectorOf(el),
+      }));
+      const navs = [...document.querySelectorAll('nav,[role="navigation"]')];
+      const landmarks = {
+        main: document.querySelectorAll('main,[role="main"]').length,
+        banner: document.querySelectorAll('header,[role="banner"]').length,
+        contentinfo: document.querySelectorAll('footer,[role="contentinfo"]').length,
+        navigation: navs.length,
+        complementary: document.querySelectorAll('aside,[role="complementary"]').length,
+        search: document.querySelectorAll('search,[role="search"]').length,
+        region: document.querySelectorAll('[role="region"],section[aria-label],section[aria-labelledby]').length,
+        unlabeledNav: navs.filter((el) => !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby') && !el.getAttribute('title')).length,
+      };
+      const interactive = [...document.querySelectorAll('a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[tabindex]:not([tabindex="-1"])')]
+        .filter((el) => visible(el) && !el.disabled && el.getAttribute('aria-hidden') !== 'true')
+        .slice(0, 1800);
+      const measuredTargets = interactive.map((el) => {
+        const rect = el.getBoundingClientRect();
+        return {
+          selector: selectorOf(el),
+          text: (textOf(el) || el.getAttribute('aria-label') || el.getAttribute('title') || '').slice(0, 80),
+          width: rect.width,
+          height: rect.height,
+        };
+      });
+      const smallTargets = measuredTargets.filter((item) => item.width < 24 || item.height < 24).length;
+      const under44 = measuredTargets.filter((item) => item.width < 44 || item.height < 44).length;
+      const touchTargets = {
+        checked: measuredTargets.length,
+        under24: smallTargets,
+        under44,
+        samples: measuredTargets.filter((item) => item.width < 44 || item.height < 44).sort((a, b) => a.width * a.height - b.width * b.height).slice(0, 14),
+      };
+      const focusables = interactive.map((el, domIndex) => {
+        const tabIndex = Number(el.getAttribute('tabindex'));
+        return { el, domIndex, tabIndex: Number.isFinite(tabIndex) ? tabIndex : 0 };
+      }).sort((a, b) => {
+        const aPositive = a.tabIndex > 0 ? a.tabIndex : 1000000 + a.domIndex;
+        const bPositive = b.tabIndex > 0 ? b.tabIndex : 1000000 + b.domIndex;
+        return aPositive - bPositive;
+      });
+      const focusOrder = focusables.slice(0, 22).map(({ el, tabIndex }) => ({
+        tag: el.tagName.toLowerCase(),
+        name: (textOf(el) || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || '').slice(0, 80),
+        selector: selectorOf(el),
+        tabIndex,
+      }));
+      return {
+        collectedAt: Date.now(),
+        lang: (document.documentElement.getAttribute('lang') || '').trim(),
+        title: (document.title || '').trim(),
+        images,
+        headings,
+        landmarks,
+        touchTargets,
+        focusOrder,
+        positiveTabindex: focusables.filter((item) => item.tabIndex > 0).length,
       };
     });
   } catch {

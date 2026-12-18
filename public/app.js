@@ -302,10 +302,10 @@ const TOOL_GROUPS = [
     id: 'testing',
     label: 'Testing tools',
     items: [
-      { id: 'contrast', label: 'Contrast', icon: 'contrast', description: 'Measure foreground and background color pairs.' },
-      { id: 'typography', label: 'Typography', icon: 'typography', description: 'Inspect the measured type scale and font families.' },
-      { id: 'vision', label: 'Vision Simulator', icon: 'eye', description: 'Preview evidence through color-vision and blur filters.' },
-      { id: 'monitoring', label: 'Automatic Monitoring', icon: 'activity', description: 'Check whether scheduled background monitoring is configured.' },
+      { id: 'contrast', label: 'Contrast', icon: 'contrast', description: 'Check WCAG ratios, HEX values and nearest passing colors.' },
+      { id: 'typography', label: 'Typography', icon: 'typography', description: 'Review the measured type scale, leading, line length and heading outline.' },
+      { id: 'vision', label: 'Vision Simulator', icon: 'eye', description: 'Preview evidence through color-vision, cataract and blur filters.' },
+      { id: 'monitoring', label: 'Automatic Monitoring', icon: 'activity', description: 'Compare project runs, regressions and open-source CI recipes.' },
     ],
   },
   {
@@ -2255,15 +2255,26 @@ function renderSolutionsTab(detail) {
 
 function contrastValues() {
   return {
-    fg: state.tools.contrastFg || '#14171c',
-    bg: state.tools.contrastBg || '#fffdf8',
+    fg: normalizeHex(state.tools.contrastFg) || '#14171c',
+    bg: normalizeHex(state.tools.contrastBg) || '#fffdf8',
   };
 }
 
+function normalizeHex(value) {
+  let raw = String(value || '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(raw)) raw = raw.split('').map((char) => char + char).join('');
+  if (!/^[0-9a-f]{6}$/i.test(raw)) return null;
+  return `#${raw.toLowerCase()}`;
+}
+
 function hexToRgb(hex) {
-  const value = String(hex || '').replace('#', '');
-  if (value.length !== 6) return { r: 0, g: 0, b: 0 };
+  const value = String(normalizeHex(hex) || '#000000').replace('#', '');
   return { r: parseInt(value.slice(0, 2), 16), g: parseInt(value.slice(2, 4), 16), b: parseInt(value.slice(4, 6), 16) };
+}
+
+function rgbToHex({ r, g, b }) {
+  const part = (channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, '0');
+  return `#${part(r)}${part(g)}${part(b)}`;
 }
 
 function contrastRatio(fg, bg) {
@@ -2271,13 +2282,70 @@ function contrastRatio(fg, bg) {
     const { r, g, b } = hexToRgb(hex);
     const channel = (value) => {
       const c = value / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
     };
     return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
   };
   const a = luminance(fg);
   const b = luminance(bg);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function nearestPassingColor(baseHex, againstHex, target) {
+  const base = normalizeHex(baseHex) || '#000000';
+  const against = normalizeHex(againstHex) || '#ffffff';
+  const currentRatio = contrastRatio(base, against);
+  if (currentRatio >= target) return { hex: base, ratio: currentRatio, changed: false };
+  const baseRgb = hexToRgb(base);
+  let best = null;
+  for (const targetHex of ['#000000', '#ffffff']) {
+    const targetRgb = hexToRgb(targetHex);
+    if (contrastRatio(targetHex, against) < target) continue;
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < 18; i += 1) {
+      const mid = (low + high) / 2;
+      const candidate = rgbToHex({
+        r: baseRgb.r + (targetRgb.r - baseRgb.r) * mid,
+        g: baseRgb.g + (targetRgb.g - baseRgb.g) * mid,
+        b: baseRgb.b + (targetRgb.b - baseRgb.b) * mid,
+      });
+      if (contrastRatio(candidate, against) >= target) high = mid;
+      else low = mid;
+    }
+    const hex = rgbToHex({
+      r: baseRgb.r + (targetRgb.r - baseRgb.r) * high,
+      g: baseRgb.g + (targetRgb.g - baseRgb.g) * high,
+      b: baseRgb.b + (targetRgb.b - baseRgb.b) * high,
+    });
+    const candidateRgb = hexToRgb(hex);
+    const distance = Math.hypot(candidateRgb.r - baseRgb.r, candidateRgb.g - baseRgb.g, candidateRgb.b - baseRgb.b);
+    if (!best || distance < best.distance) best = { hex, ratio: contrastRatio(hex, against), distance, changed: true };
+  }
+  return best || { hex: base, ratio: currentRatio, changed: false };
+}
+
+function contrastSuggestionMarkup(fg, bg) {
+  const suggestions = [
+    { id: 'fg-aa', label: 'Foreground · AA normal', target: 4.5, current: fg, against: bg, applyFg: true },
+    { id: 'fg-aaa', label: 'Foreground · AAA normal', target: 7, current: fg, against: bg, applyFg: true },
+    { id: 'bg-aa', label: 'Background · AA normal', target: 4.5, current: bg, against: fg, applyFg: false },
+    { id: 'bg-aaa', label: 'Background · AAA normal', target: 7, current: bg, against: fg, applyFg: false },
+  ];
+  return `<div class="contrast-suggestion-head"><strong>Nearest passing colors</strong><span>Smallest RGB adjustment to meet the target</span></div>
+    <div class="contrast-suggestion-grid">${suggestions.map((item) => {
+      const result = nearestPassingColor(item.current, item.against, item.target);
+      const nextFg = item.applyFg ? result.hex : fg;
+      const nextBg = item.applyFg ? bg : result.hex;
+      return `<div class="contrast-suggestion ${result.changed ? '' : 'pass'}">
+        <span>${esc(item.label)} <small>${item.target}:1</small></span>
+        <strong class="mono">${result.changed ? esc(result.hex) : 'Passes'}</strong>
+        <em>${result.ratio.toFixed(2)}:1</em>
+        ${result.changed
+          ? `<button class="btn small" type="button" data-action="apply-contrast-suggestion" data-fg="${esc(nextFg)}" data-bg="${esc(nextBg)}">Use</button>`
+          : '<span class="badge success">OK</span>'}
+      </div>`;
+    }).join('')}</div>`;
 }
 
 function contrastMarkup() {
@@ -2292,18 +2360,45 @@ function contrastMarkup() {
   return `<div class="contrast-result" id="contrast-result" aria-live="polite">
     <div class="contrast-ratio"><strong id="contrast-ratio">${ratio.toFixed(2)}:1</strong><span id="contrast-label">${ratio >= 7 ? 'Very strong' : ratio >= 4.5 ? 'Meets AA for normal text' : ratio >= 3 ? 'Only large text may pass' : 'Below AA'}</span></div>
     <div class="contrast-checks" id="contrast-checks">${checks.map(([label, minimum]) => `<span class="${ratio >= minimum ? 'pass' : 'fail'}" data-min="${minimum}"><span>${ratio >= minimum ? '✓' : '×'}</span>${esc(label)} <small>${minimum}:1</small></span>`).join('')}</div>
-    <p class="tiny muted">Preview only. Confirm the actual text size, weight, state and background behind images/gradients in the rendered component.</p>
+    <div class="contrast-suggestions" id="contrast-suggestions">${contrastSuggestionMarkup(fg, bg)}</div>
+    <p class="tiny muted">Uses the WCAG 2.x relative-luminance formula. Preview only: confirm the actual text size, weight, state and background behind images, gradients or transparency in the rendered component.</p>
   </div>`;
 }
 
 function contrastToolContent() {
-  return `<p class="tool-intro">Check a foreground and background pair. This is a design aid, not a substitute for inspecting the actual component.</p>
+  const { fg, bg } = contrastValues();
+  return `<p class="tool-intro">Check any foreground/background pair by color picker or HEX value. Suggestions find the nearest passing color by adjusting only one side.</p>
     <div class="contrast-inputs">
-      <label>Foreground<input type="color" id="contrast-fg" value="${esc(state.tools.contrastFg)}"><span class="mono" id="contrast-fg-value">${esc(state.tools.contrastFg)}</span></label>
-      <label>Background<input type="color" id="contrast-bg" value="${esc(state.tools.contrastBg)}"><span class="mono" id="contrast-bg-value">${esc(state.tools.contrastBg)}</span></label>
+      <div class="contrast-field">
+        <label for="contrast-fg">Foreground</label>
+        <input type="color" id="contrast-fg" value="${esc(fg)}">
+        <input class="input mono contrast-hex" id="contrast-fg-text" data-contrast-hex="fg" value="${esc(fg)}" maxlength="7" spellcheck="false" aria-label="Foreground hex color">
+      </div>
+      <div class="contrast-field">
+        <label for="contrast-bg">Background</label>
+        <input type="color" id="contrast-bg" value="${esc(bg)}">
+        <input class="input mono contrast-hex" id="contrast-bg-text" data-contrast-hex="bg" value="${esc(bg)}" maxlength="7" spellcheck="false" aria-label="Background hex color">
+      </div>
     </div>
-    <div class="contrast-preview" id="contrast-preview" style="background:${esc(state.tools.contrastBg)};color:${esc(state.tools.contrastFg)}">The quick brown fox jumps over the lazy dog.</div>
+    <div class="contrast-tools-row">
+      <button class="btn small" type="button" data-action="swap-contrast">Swap colors</button>
+      <button class="btn small" type="button" data-action="reset-contrast">Reset</button>
+    </div>
+    <div class="contrast-preview" id="contrast-preview" style="background:${esc(bg)};color:${esc(fg)}">The quick brown fox jumps over the lazy dog.</div>
     ${contrastMarkup()}`;
+}
+
+function visionFilterDefs() {
+  const matrices = {
+    protanopia: '0.152286 1.052583 -0.204868 0 0 0.114503 0.786281 0.099216 0 0 -0.003882 -0.048116 1.051998 0 0 0 0 0 1 0',
+    protanomaly: '0.491372 0.631550 -0.122922 0 0 0.068702 0.871769 0.059530 0 0 -0.002329 -0.028870 1.031199 0 0 0 0 0 1 0',
+    deuteranopia: '0.367322 0.860646 -0.227968 0 0 0.280085 0.672501 0.047413 0 0 -0.011820 0.042940 0.968881 0 0 0 0 0 1 0',
+    deuteranomaly: '0.620393 0.516388 -0.136781 0 0 0.168051 0.803501 0.028448 0 0 -0.007092 0.025761 0.981331 0 0 0 0 0 1 0',
+    tritanopia: '1.255528 -0.076749 -0.178779 0 0 -0.078411 0.930809 0.147602 0 0 0.004733 0.691367 0.303900 0 0 0 0 0 1 0',
+    tritanomaly: '1.153317 -0.046049 -0.107267 0 0 -0.047050 0.958485 0.088565 0 0 0.002840 0.414820 0.582338 0 0 0 0 0 1 0',
+    achromatopsia: '0.299 0.587 0.114 0 0 0.299 0.587 0.114 0 0 0.299 0.587 0.114 0 0 0 0 0 1 0',
+  };
+  return `<svg class="vision-filter-defs" aria-hidden="true" focusable="false">${Object.entries(matrices).map(([name, values]) => `<filter id="vision-${name}"><feColorMatrix type="matrix" values="${values}"/></filter>`).join('')}</svg>`;
 }
 
 function visionToolContent(detail) {
@@ -2312,49 +2407,328 @@ function visionToolContent(detail) {
   const visionIndex = Math.min(Math.max(0, Number(state.tools.visionPage) || 0), Math.max(0, imagePages.length - 1));
   const visionPage = imagePages[visionIndex] || null;
   const mode = state.tools.visionMode || 'none';
-  return `<p class="tool-intro">Preview page evidence through common color-vision differences and blur. Filters are approximations, not clinical simulations.</p>
+  const modes = [
+    ['none', 'Original'],
+    ['protanopia', 'Protanopia'],
+    ['protanomaly', 'Protanomaly'],
+    ['deuteranopia', 'Deuteranopia'],
+    ['deuteranomaly', 'Deuteranomaly'],
+    ['tritanopia', 'Tritanopia'],
+    ['tritanomaly', 'Tritanomaly'],
+    ['achromatopsia', 'Achromatopsia'],
+    ['cataract', 'Cataract / glare'],
+    ['blur', 'Blurred vision'],
+  ];
+  return `<p class="tool-intro">Preview page evidence through color-vision differences, cataract-like glare and blur. Dichromacy and anomaly matrices follow Machado et al. (2009) approximations; this is a design aid, not a clinical diagnosis.</p>
     ${visionPage ? `<div class="vision-controls">
       <div class="vision-modes" role="group" aria-label="Vision simulation">
-        ${[['none', 'Original'], ['protanopia', 'Protanopia'], ['deuteranopia', 'Deuteranopia'], ['tritanopia', 'Tritanopia'], ['achromatopsia', 'Achromatopsia'], ['blur', 'Blur']].map(([value, label]) => `<button class="chip ${mode === value ? 'active' : ''}" type="button" data-action="vision-mode" data-mode="${value}" aria-pressed="${mode === value}">${label}</button>`).join('')}
+        ${modes.map(([value, label]) => `<button class="chip ${mode === value ? 'active' : ''}" type="button" data-action="vision-mode" data-mode="${value}" aria-pressed="${mode === value}">${label}</button>`).join('')}
       </div>
       ${imagePages.length > 1 ? `<label class="sr-only" for="vision-page">Evidence page</label><select class="select" id="vision-page">${imagePages.map((page, index) => `<option value="${index}" ${index === visionIndex ? 'selected' : ''}>${esc(page.route || page.url)} · ${esc(pageViewLabel(page))}</option>`).join('')}</select>` : ''}
     </div>
     <div class="vision-frame" tabindex="0" role="region" aria-label="Scrollable page evidence preview"><img id="vision-image" class="vision-${esc(mode)}" src="${esc(visionPage.screenshotUrl || `/evidence/${visionPage.screenshot}`)}" alt="Audited page evidence for ${esc(visionPage.route || visionPage.url)}"><span class="vision-caption" id="vision-caption">${esc(visionPage.route || visionPage.url)} · ${esc(visionPage.viewport)}</span></div>
-    <svg class="vision-filter-defs" aria-hidden="true" focusable="false"><filter id="vision-protanopia"><feColorMatrix type="matrix" values="0.567 0.433 0 0 0 0.558 0.442 0 0 0 0 0.242 0.758 0 0 0 0 0 1 0"/></filter><filter id="vision-deuteranopia"><feColorMatrix type="matrix" values="0.625 0.375 0 0 0 0.7 0.3 0 0 0 0 0.3 0.7 0 0 0 0 0 1 0"/></filter><filter id="vision-tritanopia"><feColorMatrix type="matrix" values="0.95 0.05 0 0 0 0 0.433 0.567 0 0 0 0.475 0.525 0 0 0 0 0 1 0"/></filter><filter id="vision-achromatopsia"><feColorMatrix type="matrix" values="0.299 0.587 0.114 0 0 0.299 0.587 0.114 0 0 0.299 0.587 0.114 0 0 0 0 0 1 0"/></filter></svg>` : '<div class="empty-mini">No page screenshot is stored for this project. Re-audit to capture evidence.</div>'}`;
+    ${visionFilterDefs()}` : '<div class="empty-mini">No page screenshot is stored for this project. Re-audit to capture evidence.</div>'}`;
+}
+
+function headingOutlineSummary(headings = []) {
+  const levels = (headings || []).map((heading) => Number(heading.level) || 0).filter(Boolean);
+  const h1Count = levels.filter((level) => level === 1).length;
+  const skipped = [];
+  for (let index = 1; index < levels.length; index += 1) {
+    if (levels[index] - levels[index - 1] > 1) {
+      skipped.push({ from: levels[index - 1], to: levels[index], text: headings[index]?.text || '' });
+    }
+  }
+  return {
+    total: levels.length,
+    h1Count,
+    skipped,
+    maxDepth: levels.length ? Math.max(...levels) : 0,
+  };
+}
+
+function typographySignals(typography) {
+  const bodySize = Number(typography.body?.fontSize) || 0;
+  const lineHeight = Number(typography.body?.lineHeight) || 0;
+  const ratio = bodySize && lineHeight ? lineHeight / bodySize : null;
+  const outline = headingOutlineSummary(typography.headings || []);
+  const paragraphs = typography.paragraphStats || null;
+  const signals = [
+    {
+      label: 'Body size',
+      value: bodySize ? `${bodySize}px` : '—',
+      status: bodySize && bodySize < 16 ? 'watch' : 'pass',
+      note: bodySize && bodySize < 16
+        ? '16px is a common readable baseline; smaller body text increases zoom and reflow strain. WCAG does not set a fixed minimum.'
+        : 'At or above a typical readable baseline.',
+    },
+    {
+      label: 'Line height',
+      value: ratio ? `${ratio.toFixed(2)}×` : 'Normal',
+      status: ratio && ratio < 1.4 ? 'watch' : 'pass',
+      note: ratio && ratio < 1.4
+        ? 'Dense leading below ~1.4 can hurt readability. Test WCAG 1.4.12 text spacing overrides (1.5× line height, 0.12em letter spacing, 0.16em word spacing).'
+        : 'Comfortable default leading. Still verify 1.4.12 overrides.',
+    },
+    {
+      label: 'Small text',
+      value: String(typography.smallTextCount || 0),
+      status: (typography.smallTextCount || 0) > Math.max(8, (typography.sampled || 0) * 0.2) ? 'watch' : 'pass',
+      note: (typography.smallTextCount || 0) > 0
+        ? 'Visible samples under 14px. Small text is not automatically non-conformant, but magnifier and low-vision users may struggle.'
+        : 'No sampled visible text below 14px.',
+    },
+    {
+      label: 'Font families',
+      value: String(typography.fontFamilies?.length || 0),
+      status: (typography.fontFamilies?.length || 0) > 3 ? 'watch' : 'pass',
+      note: (typography.fontFamilies?.length || 0) > 3
+        ? 'More than three sampled families can add visual noise and font-loading risk.'
+        : 'A focused font palette.',
+    },
+    {
+      label: 'Heading outline',
+      value: `${outline.total} heading${outline.total === 1 ? '' : 's'}`,
+      status: (outline.h1Count !== 1 || outline.skipped.length) ? 'watch' : 'pass',
+      note: outline.h1Count === 0
+        ? 'No visible H1 was captured. Confirm the page has a meaningful primary heading.'
+        : outline.h1Count > 1
+          ? `${outline.h1Count} visible H1s. Multiple H1s are allowed by HTML but confirm the outline still communicates structure.`
+          : outline.skipped.length
+            ? `${outline.skipped.length} skipped heading level${outline.skipped.length === 1 ? '' : 's'} (for example H${outline.skipped[0].from} → H${outline.skipped[0].to}).`
+            : 'One H1 and no skipped outline levels in the captured headings.',
+    },
+  ];
+  if (paragraphs) {
+    const avg = Number(paragraphs.averageCharactersPerLine) || 0;
+    signals.push({
+      label: 'Line length',
+      value: avg ? `${Math.round(avg)} ch` : '—',
+      status: avg && (avg > 80 || avg < 30) ? 'watch' : 'pass',
+      note: avg && avg > 80
+        ? 'Long lines around or above 80 characters slow line tracking. Aim for roughly 45–75 characters where layout allows.'
+        : avg && avg < 30
+          ? 'Very short lines can increase reading effort for paragraph text.'
+          : 'Paragraph measure is within a comfortable range.',
+    });
+  }
+  return signals;
 }
 
 function typographyToolContent(detail) {
   const pages = detail.pages || [];
   const typographyPage = pages.find((page) => page.meta?.typography) || null;
   const typography = typographyPage?.meta?.typography || null;
-  return `<p class="tool-intro">Fonts and sizes collected from the rendered DOM. Use it to spot a fragile type scale; it is not a WCAG pass/fail by itself.</p>
-    ${typography ? `<div class="type-summary">
+  if (!typography) {
+    return `<p class="tool-intro">Typography measurements are collected from the rendered DOM during an audit.</p>
+      <div class="empty-mini">Typography metadata is not available for this audit yet. Re-audit the project to collect it.</div>
+      <button class="btn small" type="button" data-action="reaudit-project" data-id="${esc(detail.audit.id)}">Re-audit to collect typography</button>`;
+  }
+  const signals = typographySignals(typography);
+  return `<p class="tool-intro">Fonts, sizes and readability signals collected from the rendered DOM. These are design review heuristics, not WCAG pass/fail claims.</p>
+    <div class="type-summary">
       <div><span class="stat-card-label">Body</span><strong>${esc(typography.body?.fontSize || '—')}px</strong><small>${esc(typography.body?.fontFamily || '—')}</small></div>
       <div><span class="stat-card-label">Line height</span><strong>${typography.body?.lineHeight ? `${esc(typography.body.lineHeight)}px` : 'Normal'}</strong><small>declared on body</small></div>
       <div><span class="stat-card-label">Small text</span><strong>${typography.smallTextCount || 0}</strong><small>visible samples under 14px</small></div>
       <div><span class="stat-card-label">Families</span><strong>${typography.fontFamilies?.length || 0}</strong><small>in sampled text</small></div>
     </div>
+    <div class="type-signals" aria-label="Readability signals">${signals.map((signal) => `<div class="type-signal ${signal.status}">
+      <div><span class="stat-card-label">${esc(signal.label)}</span><strong>${esc(signal.value)}</strong><span class="badge ${signal.status === 'pass' ? 'success' : 'moderate'}">${signal.status === 'pass' ? 'Comfortable' : 'Review'}</span></div>
+      <p>${esc(signal.note)}</p>
+    </div>`).join('')}</div>
     <div class="type-columns">
       <div><h4>Heading scale</h4><div class="type-table">${(typography.headings || []).slice(0, 12).map((heading) => `<div><span class="chip wcag">H${heading.level}</span><span class="type-sample">${esc(truncate(heading.text, 70))}</span><span class="mono">${esc(heading.fontSize)}px</span><span class="mono">${esc(heading.lineHeight || '—')}</span></div>`).join('') || '<p class="small muted">No headings found.</p>'}</div></div>
       <div><h4>Font families</h4><div class="type-table">${(typography.fontFamilies || []).slice(0, 8).map((family) => `<div><span class="type-sample">${esc(family.family)}</span><span class="mono">${family.count} samples</span><span class="mono">${family.sizes.join(', ')}px</span></div>`).join('') || '<p class="small muted">No text samples found.</p>'}</div></div>
     </div>
-    <p class="tiny muted">Capture: ${esc(typographyPage?.route || typographyPage?.url || '')} · ${esc(typographyPage?.viewport || '')}. Re-audit older projects to collect this metadata.</p>` : `<div class="empty-mini">Typography metadata is not available for this audit yet. Re-audit the project to collect it.</div><button class="btn small" type="button" data-action="reaudit-project" data-id="${esc(detail.audit.id)}">Re-audit to collect typography</button>`}`;
+    <p class="tiny muted">Capture: ${esc(typographyPage?.route || typographyPage?.url || '')} · ${esc(typographyPage?.viewport || '')}. Text-spacing checks follow WCAG 1.4.12; line-length guidance is heuristic.</p>`;
 }
 
-function monitoringToolContent() {
-  return `<div class="inspect-empty"><div class="empty-mark">${icon('activity')}</div><h3>Monitoring is not configured</h3><p>This local build does not schedule background checks. Run a new audit when the project changes.</p><a class="btn small" href="#/new">New audit</a></div>`;
+function monitoringRuns(detail) {
+  const current = detail.audit;
+  const key = sourceKey(current);
+  const byId = new Map();
+  for (const run of state.audits || []) {
+    if (run?.id && !run.verificationOf) byId.set(run.id, run);
+  }
+  byId.set(current.id, { ...(byId.get(current.id) || {}), ...current, summary: current.summary || detail.audit.summary });
+  return [...byId.values()]
+    .filter((run) => sourceKey(run) === key)
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+}
+
+function monitoringToolContent(detail) {
+  const runs = monitoringRuns(detail);
+  const current = runs.find((run) => run.id === detail.audit.id) || detail.audit;
+  const previous = runs.find((run) => run.id !== current.id) || null;
+  const metrics = (run) => {
+    const summary = run?.summary || {};
+    const severity = summary.severity || {};
+    return {
+      total: Number(summary.findingsTotal ?? 0),
+      serious: Number(severity.critical || 0) + Number(severity.serious || 0),
+      review: Number(severity.review ?? summary.reviewFindings ?? 0),
+      critical: Number(severity.critical || 0),
+      seriousOnly: Number(severity.serious || 0),
+    };
+  };
+  const cur = metrics(current);
+  const prev = previous ? metrics(previous) : null;
+  const delta = (value, before) => {
+    if (before == null) return '';
+    const diff = value - before;
+    if (diff === 0) return '<span class="monitor-delta flat">No change</span>';
+    return `<span class="monitor-delta ${diff < 0 ? 'better' : 'worse'}">${diff < 0 ? '▼' : '▲'} ${Math.abs(diff)} vs previous</span>`;
+  };
+  const target = detail.audit.source_type === 'url' && /^https?:\/\//i.test(detail.audit.source || '')
+    ? detail.audit.source
+    : 'https://your-site.example';
+  return `<p class="tool-intro">Local monitoring compares audit runs for this project so you can spot regressions after each change. For scheduled checks outside the app, wire an open-source CLI into CI or cron.</p>
+    <div class="monitor-summary">
+      <div class="monitor-stat"><span class="stat-card-label">Critical + serious</span><strong>${cur.serious}</strong>${delta(cur.serious, prev?.serious)}</div>
+      <div class="monitor-stat"><span class="stat-card-label">All findings</span><strong>${cur.total}</strong>${delta(cur.total, prev?.total)}</div>
+      <div class="monitor-stat"><span class="stat-card-label">Needs review</span><strong>${cur.review}</strong>${delta(cur.review, prev?.review)}</div>
+      <div class="monitor-stat"><span class="stat-card-label">Recorded runs</span><strong>${runs.length}</strong><span class="monitor-delta flat">${previous ? `Compared with ${esc(fmtDate(previous.created_at))}` : 'First recorded run'}</span></div>
+    </div>
+    <div class="monitor-grid">
+      <section class="monitor-card" aria-labelledby="monitor-history-title">
+        <div class="monitor-card-head"><div><span class="kicker">Local history</span><h4 id="monitor-history-title">Project runs</h4></div><button class="btn small" type="button" data-action="reaudit-project" data-id="${esc(detail.audit.id)}">Re-audit now</button></div>
+        <div class="monitor-table">
+          ${runs.slice(0, 6).map((run) => {
+            const m = metrics(run);
+            const isCurrent = run.id === detail.audit.id;
+            return `<a class="monitor-run ${isCurrent ? 'current' : ''}" href="#/audit/${esc(run.id)}">
+              <span><strong>${isCurrent ? 'Current run' : fmtDate(run.created_at)}</strong><small>${run.status === 'complete' ? `${m.total} findings` : esc(STATUS_LABEL[run.status] || run.status)} · ${m.serious} critical/serious</small></span>
+              <span class="monitor-run-counts">${run.status === 'complete' ? `<span class="badge ${m.serious ? 'serious' : 'success'}">${m.serious ? `${m.serious} serious` : 'No serious'}</span><span class="badge review">${m.review} review</span>` : statusBadge(run.status)}</span>
+            </a>`;
+          }).join('')}
+        </div>
+        ${!previous ? '<p class="tiny muted" style="margin-top:10px">Run a second audit after changes to unlock delta tracking and regression detection.</p>' : ''}
+      </section>
+      <section class="monitor-card" aria-labelledby="monitor-ci-title">
+        <div class="monitor-card-head"><div><span class="kicker">Outside the app</span><h4 id="monitor-ci-title">Open-source monitoring recipes</h4></div></div>
+        <p class="small muted">Schedule one of these in GitHub Actions, GitLab CI or cron. They complement this workbench; none can prove full WCAG conformance alone.</p>
+        <div class="monitor-recipe"><strong>axe-core CLI</strong><pre class="code-block">npx @axe-core/cli ${esc(target)} --exit</pre><a href="https://github.com/dequelabs/axe-core-npm/tree/develop/packages/cli" target="_blank" rel="noopener">axe-core CLI ${icon('external')}</a></div>
+        <div class="monitor-recipe"><strong>Pa11y</strong><pre class="code-block">npx pa11y ${esc(target)} --standard WCAG2AA</pre><a href="https://github.com/pa11y/pa11y" target="_blank" rel="noopener">Pa11y ${icon('external')}</a></div>
+        <div class="monitor-recipe"><strong>Lighthouse CI</strong><pre class="code-block">npx @lhci/cli autorun --collect.url=${esc(target)}</pre><a href="https://github.com/GoogleChrome/lighthouse-ci" target="_blank" rel="noopener">Lighthouse CI ${icon('external')}</a></div>
+      </section>
+    </div>`;
+}
+
+const INSPECT_GUIDES = {
+  'alt-text': [
+    'Every meaningful image needs a concise text alternative that communicates its purpose in context, not a filename or placeholder.',
+    'Decorative images should use alt="" so screen readers skip them; linked images must describe the link destination or purpose.',
+    'Complex charts, diagrams and infographics need a short alt plus a nearby long description or data table.',
+    'Do not repeat the same text in an image alt and adjacent visible text when it creates redundant announcements.',
+  ],
+  headings: [
+    'Use headings for document structure, not visual styling. Start with a meaningful H1 and avoid skipping levels.',
+    'Keep heading text descriptive and unique; screen-reader users often navigate by heading list.',
+    'Confirm every heading is visible or intentionally hidden from assistive technology, and that visual hierarchy matches outline hierarchy.',
+  ],
+  language: [
+    'Declare the page language on <html lang="…"> with a valid BCP 47 tag (for example en, en-US, fr).',
+    'Mark passages in a different language with a lang attribute so screen readers switch pronunciation.',
+    'Do not rely on browser auto-detection alone; verify dialect and pronunciation with a screen reader.',
+  ],
+  'touch-targets': [
+    'WCAG 2.2 AA (2.5.8) requires pointer targets of at least 24 × 24 CSS px unless a spacing exception applies.',
+    'WCAG 2.1 AAA (2.5.5) recommends 44 × 44 CSS px; mobile and motor-impaired users benefit from larger hit areas.',
+    'Check spacing between adjacent controls, sticky headers, carousels and icon-only buttons at mobile width and 200% zoom.',
+  ],
+  'focus-order': [
+    'Keyboard focus should move in a logical order that matches visual reading and task flow.',
+    'Avoid positive tabindex values; use native controls and DOM order. Every interactive control needs a visible focus indicator.',
+    'Check modals and menus: move focus in, trap it while open, restore it on close, and always provide a keyboard escape.',
+    'Provide a skip link or main landmark and confirm there are no keyboard traps; test with Tab, Shift+Tab, Enter, Space and Escape.',
+  ],
+  landmarks: [
+    'Use one main landmark, plus banner, contentinfo and navigation regions where appropriate so assistive technology can jump between regions.',
+    'When multiple navigation or complementary landmarks exist, give each a unique accessible label.',
+    'Banner, main and contentinfo should be top-level landmarks, not nested inside another landmark.',
+  ],
+};
+
+function inspectionMeta(detail) {
+  return detail.pages?.find((page) => page.meta?.inspection)?.meta?.inspection || null;
+}
+
+function inspectMetadataContent(detail, tool) {
+  const meta = inspectionMeta(detail);
+  const typography = detail.pages.find((page) => page.meta?.typography)?.meta?.typography;
+  if (tool === 'headings') {
+    const headings = meta?.headings?.length ? meta.headings : (typography?.headings || []);
+    if (!headings.length) return '';
+    const outline = headingOutlineSummary(headings);
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Captured heading outline</h3><span class="chip soft">${outline.total} headings · ${outline.h1Count} H1 · max depth H${outline.maxDepth}</span></div>
+      <div class="inspect-alerts">${outline.h1Count === 0 ? '<span class="badge moderate">No visible H1 captured</span>' : ''}${outline.h1Count > 1 ? `<span class="badge moderate">${outline.h1Count} visible H1s</span>` : ''}${outline.skipped.length ? `<span class="badge moderate">${outline.skipped.length} skipped level${outline.skipped.length === 1 ? '' : 's'}</span>` : '<span class="badge success">No skipped levels</span>'}</div>
+      <div class="inspect-table">${headings.slice(0, 18).map((heading) => `<div><span class="chip wcag">H${heading.level}</span><span>${esc(truncate(heading.text, 90))}</span><span class="mono">${esc(heading.fontSize || '')}${heading.fontSize ? 'px' : ''}</span></div>`).join('')}</div>
+    </div>`;
+  }
+  if (tool === 'alt-text' && meta?.images) {
+    const images = meta.images;
+    const statusClass = images.missingAlt ? 'moderate' : 'success';
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Image text-alternative inventory</h3><span class="badge ${statusClass}">${images.total} images</span></div>
+      <div class="inspect-meta-stats">
+        <span><strong>${images.withAlt}</strong> with alt</span>
+        <span><strong>${images.emptyAlt}</strong> decorative (empty)</span>
+        <span><strong>${images.missingAlt}</strong> missing alt</span>
+      </div>
+      ${images.samples?.length ? `<div class="inspect-table">${images.samples.slice(0, 12).map((image) => `<div><span class="chip ${image.missing ? 'warn' : 'soft'}">${image.missing ? 'missing' : image.decorative ? 'decorative' : 'alt'}</span><span>${esc(truncate(image.missing ? '(no alt attribute)' : image.decorative ? '(empty alt)' : image.alt, 70))}</span><span class="mono">${esc(truncate(image.selector, 36))}</span></div>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  if (tool === 'language' && meta) {
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Document language</h3><span class="badge ${meta.lang ? 'success' : 'moderate'}">${meta.lang ? esc(meta.lang) : 'Not declared'}</span></div>
+      <p class="small muted">Detected on <code>&lt;html lang&gt;</code>. Confirm the tag is a valid BCP 47 language code and matches the main page language.</p>
+    </div>`;
+  }
+  if (tool === 'touch-targets' && meta?.touchTargets) {
+    const targets = meta.touchTargets;
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Pointer target measurements</h3><span class="chip soft">WCAG 2.2 AA minimum 24 × 24 CSS px</span></div>
+      <div class="inspect-meta-stats">
+        <span><strong>${targets.under24}</strong> under 24 px</span>
+        <span><strong>${targets.under44}</strong> under 44 px</span>
+        <span><strong>${targets.checked}</strong> controls measured</span>
+      </div>
+      ${targets.samples?.length ? `<div class="inspect-table">${targets.samples.slice(0, 12).map((target) => `<div><span class="chip ${target.width < 24 || target.height < 24 ? 'warn' : 'soft'}">${Math.round(target.width)}×${Math.round(target.height)}</span><span>${esc(truncate(target.text || target.selector, 64))}</span><span class="mono">${esc(truncate(target.selector, 32))}</span></div>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  if (tool === 'focus-order' && meta?.focusOrder?.length) {
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Approximate tab order</h3><span class="chip soft">${meta.focusOrder.length} captured stops</span></div>
+      <div class="inspect-table focus-order-table">${meta.focusOrder.slice(0, 18).map((item, index) => `<div><span class="chip wcag">${index + 1}</span><span><strong>${esc(item.tag)}</strong> ${esc(truncate(item.name || '(unlabelled)', 60))}</span><span class="mono">${esc(truncate(item.selector, 38))}</span></div>`).join('')}</div>
+      <p class="tiny muted">DOM/tabindex approximation; confirm actual sequence with the keyboard and a screen reader.</p>
+    </div>`;
+  }
+  if (tool === 'landmarks' && meta?.landmarks) {
+    const l = meta.landmarks;
+    return `<div class="inspect-meta-card">
+      <div class="inspect-meta-head"><h3>Detected landmarks</h3><span class="chip soft">HTML and ARIA roles</span></div>
+      <div class="landmark-grid">
+        ${[['Main', l.main, 'main'], ['Banner', l.banner, 'banner'], ['Contentinfo', l.contentinfo, 'contentinfo'], ['Navigation', l.navigation, 'navigation'], ['Complementary', l.complementary, 'complementary'], ['Search', l.search, 'search']].map(([label, count, key]) => `<div class="landmark-card ${count ? 'present' : 'missing'}"><strong>${label}</strong><span>${count} found</span></div>`).join('')}
+      </div>
+      ${l.unlabeledNav ? `<p class="tiny muted">${l.unlabeledNav} navigation landmark${l.unlabeledNav === 1 ? '' : 's'} without an accessible name. Label multiple nav regions.</p>` : ''}
+    </div>`;
+  }
+  return '';
 }
 
 function inspectToolContent(detail, tool) {
   const findings = toolFindings(detail, tool);
-  const typography = detail.pages.find((page) => page.meta?.typography)?.meta?.typography;
-  return `${tool === 'headings' && typography?.headings?.length ? `<div class="inspect-table"><h3>Captured heading scale</h3>${typography.headings.slice(0, 16).map((heading) => `<div><span class="chip wcag">H${heading.level}</span><span>${esc(truncate(heading.text, 90))}</span><span class="mono">${esc(heading.fontSize)}px</span></div>`).join('')}</div>` : ''}
+  const metadata = inspectMetadataContent(detail, tool);
+  const guide = INSPECT_GUIDES[tool] || [];
+  return `${metadata}
     ${findings.length ? `<div class="inspect-list">${findings.map((finding) => `<article class="inspect-card">
       <div class="inspect-card-head"><div class="row" style="gap:6px;flex-wrap:wrap">${severityBadge(finding.severity)}<span class="chip soft">${esc(finding.rule_id)}</span></div><span class="tiny mono">${esc(finding.page?.viewport || '')} · ${(() => { try { return new URL(finding.page?.url).pathname; } catch { return finding.page?.route || ''; } })()}</span></div>
       <h3>${esc(finding.title)}</h3>
       <p>${esc(finding.description || '')}</p>
       <div class="inspect-card-foot"><span>${plural(finding.nodes?.length || 0, 'instance')}</span>${(finding.wcag || []).slice(0, 4).map((criterion) => `<span class="chip wcag">WCAG ${esc(criterion)}</span>`).join('')}<button class="btn small" type="button" data-action="view-finding" data-id="${esc(finding.id)}">Evidence</button></div>
-    </article>`).join('')}</div>` : `<div class="inspect-empty"><div class="empty-mark">${icon('check')}</div><h3>No detected issues in this tool</h3><p>Automation has limits. Confirm the rendered experience manually before calling it clear.</p></div>`}`;
+    </article>`).join('')}</div>` : `<div class="inspect-empty"><div class="empty-mark">${icon('check')}</div><h3>No detected issues in this tool</h3><p>Automation has limits. Confirm the rendered experience manually before calling it clear.</p></div>`}
+    ${guide.length ? `<details class="inspect-guide"><summary>Manual checklist and WCAG focus for ${esc(TOOL_LABEL[tool] || 'this tool')}</summary><ul>${guide.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>${!inspectionMeta(detail) ? '<p class="tiny muted">Re-audit this project to collect the expanded DOM inventory for this tool.</p>' : ''}</details>` : ''}`;
 }
 
 function renderInspectTool(detail, tool) {
@@ -2371,7 +2745,7 @@ function testingToolContent(detail, tool) {
   if (tool === 'contrast') return contrastToolContent();
   if (tool === 'vision') return visionToolContent(detail);
   if (tool === 'typography') return typographyToolContent(detail);
-  if (tool === 'monitoring') return monitoringToolContent();
+  if (tool === 'monitoring') return monitoringToolContent(detail);
   return '';
 }
 
@@ -2383,7 +2757,7 @@ function renderAuditTool(detail, item, { open = false } = {}) {
     : item.id === 'contrast' ? 'Interactive'
       : item.id === 'typography' ? 'Measured'
         : item.id === 'vision' ? 'Preview'
-          : item.id === 'monitoring' ? 'Not configured' : 'Tool';
+          : item.id === 'monitoring' ? 'History' : 'Tool';
   return `<details class="audit-tool" data-audit-tool="${esc(item.id)}" ${open ? 'open' : ''}>
     <summary>
       <span class="audit-tool-icon" aria-hidden="true">${icon(item.icon)}</span>
@@ -2419,20 +2793,26 @@ function renderToolsTab(detail, activeTool = null) {
       ${group.selectedItems.length ? `<div class="audit-tool-list">${group.selectedItems.map((item) => renderAuditTool(detail, item)).join('')}</div>` : `<div class="empty-mini">No ${group.label.toLowerCase()} were enabled for this audit.</div>`}
     </section>`).join('')}
     <p class="audit-tools-note">Tool selection is saved with this audit. <a href="#/workspace/tools">Change tools for the next audit</a>.</p>
+    <details class="tools-references">
+      <summary>Standards and open-source foundations</summary>
+      <p>These tools combine WCAG 2.2 AA review methods with patterns from open-source accessibility projects. They are review aids, not compliance claims.</p>
+      <div class="tools-reference-links">
+        <a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noopener">W3C WCAG 2.2 ${icon('external')}</a>
+        <a href="https://www.w3.org/WAI/ARIA/apg/" target="_blank" rel="noopener">WAI-ARIA Authoring Practices ${icon('external')}</a>
+        <a href="https://github.com/dequelabs/axe-core" target="_blank" rel="noopener">axe-core ${icon('external')}</a>
+        <a href="https://github.com/IBMa/equal-access" target="_blank" rel="noopener">IBM Equal Access Checker ${icon('external')}</a>
+        <a href="https://github.com/GoogleChrome/lighthouse" target="_blank" rel="noopener">Lighthouse ${icon('external')}</a>
+        <a href="https://github.com/pa11y/pa11y" target="_blank" rel="noopener">Pa11y ${icon('external')}</a>
+        <a href="https://github.com/Myndex/SAPC-APCA" target="_blank" rel="noopener">SAPC / APCA ${icon('external')}</a>
+      </div>
+    </details>
   </section>`;
 }
 
-function updateContrastTool() {
-  const fgEl = document.getElementById('contrast-fg');
-  const bgEl = document.getElementById('contrast-bg');
-  if (!fgEl || !bgEl) return;
-  state.tools.contrastFg = fgEl.value;
-  state.tools.contrastBg = bgEl.value;
-  document.getElementById('contrast-fg-value').textContent = fgEl.value;
-  document.getElementById('contrast-bg-value').textContent = bgEl.value;
+function renderContrastResult(fg, bg) {
   const preview = document.getElementById('contrast-preview');
-  if (preview) { preview.style.background = bgEl.value; preview.style.color = fgEl.value; }
-  const ratio = contrastRatio(fgEl.value, bgEl.value);
+  if (preview) { preview.style.background = bg; preview.style.color = fg; }
+  const ratio = contrastRatio(fg, bg);
   const ratioEl = document.getElementById('contrast-ratio');
   const label = document.getElementById('contrast-label');
   if (ratioEl) ratioEl.textContent = `${ratio.toFixed(2)}:1`;
@@ -2443,6 +2823,39 @@ function updateContrastTool() {
     const icon = el.querySelector('span');
     if (icon) icon.textContent = pass ? '✓' : '×';
   });
+  const suggestions = document.getElementById('contrast-suggestions');
+  if (suggestions) suggestions.innerHTML = contrastSuggestionMarkup(fg, bg);
+}
+
+function setContrastColors(fg, bg) {
+  const nextFg = normalizeHex(fg) || '#14171c';
+  const nextBg = normalizeHex(bg) || '#fffdf8';
+  state.tools.contrastFg = nextFg;
+  state.tools.contrastBg = nextBg;
+  const fgEl = document.getElementById('contrast-fg');
+  const bgEl = document.getElementById('contrast-bg');
+  const fgText = document.getElementById('contrast-fg-text');
+  const bgText = document.getElementById('contrast-bg-text');
+  if (fgEl) fgEl.value = nextFg;
+  if (bgEl) bgEl.value = nextBg;
+  if (fgText) fgText.value = nextFg;
+  if (bgText) bgText.value = nextBg;
+  renderContrastResult(nextFg, nextBg);
+}
+
+function updateContrastTool() {
+  const fgEl = document.getElementById('contrast-fg');
+  const bgEl = document.getElementById('contrast-bg');
+  if (!fgEl || !bgEl) return;
+  const fg = normalizeHex(fgEl.value) || '#14171c';
+  const bg = normalizeHex(bgEl.value) || '#fffdf8';
+  state.tools.contrastFg = fg;
+  state.tools.contrastBg = bg;
+  const fgText = document.getElementById('contrast-fg-text');
+  const bgText = document.getElementById('contrast-bg-text');
+  if (fgText) fgText.value = fg;
+  if (bgText) bgText.value = bg;
+  renderContrastResult(fg, bg);
 }
 
 function setVisionMode(mode) {
@@ -4991,6 +5404,19 @@ document.addEventListener('click', async (event) => {
     await deleteAudit(actionEl.dataset.id);
     return;
   }
+  if (action === 'swap-contrast') {
+    const { fg, bg } = contrastValues();
+    setContrastColors(bg, fg);
+    return;
+  }
+  if (action === 'reset-contrast') {
+    setContrastColors('#14171c', '#fffdf8');
+    return;
+  }
+  if (action === 'apply-contrast-suggestion') {
+    setContrastColors(actionEl.dataset.fg || state.tools.contrastFg, actionEl.dataset.bg || state.tools.contrastBg);
+    return;
+  }
   if (action === 'toggle-process') {
     state.showProcess = !state.showProcess;
     render();
@@ -5335,6 +5761,22 @@ document.addEventListener('input', (event) => {
   }
   if (el.id === 'contrast-fg' || el.id === 'contrast-bg') {
     updateContrastTool();
+    return;
+  }
+  if (el.matches?.('[data-contrast-hex]')) {
+    const normalized = normalizeHex(el.value);
+    if (!normalized) return;
+    if (el.dataset.contrastHex === 'fg') {
+      state.tools.contrastFg = normalized;
+      const picker = document.getElementById('contrast-fg');
+      if (picker) picker.value = normalized;
+      renderContrastResult(normalized, contrastValues().bg);
+    } else {
+      state.tools.contrastBg = normalized;
+      const picker = document.getElementById('contrast-bg');
+      if (picker) picker.value = normalized;
+      renderContrastResult(contrastValues().fg, normalized);
+    }
     return;
   }
   if (el.id === 'project-search') {
