@@ -2894,7 +2894,7 @@ function renderManualTab(detail) {
         return `<details class="manual-principle" open>
           <summary>
             <h2>${esc(PRINCIPLES[principle] || `Principle ${principle}`)}</h2>
-            <span class="summary-meta">${reviewed} of ${items.length} recorded</span>
+            <span class="summary-meta" data-manual-principle="${esc(principle)}">${reviewed} of ${items.length} recorded</span>
             <span data-icon="chevron"></span>
           </summary>
           <div class="manual-items">
@@ -2910,11 +2910,41 @@ function autoStatusLabel(item) {
   if (item.autoStatus === 'fail') return { label: 'Automated fail', cls: 'critical' };
   if (item.autoStatus === 'review') return { label: 'Needs review', cls: 'review' };
   if (item.autoStatus === 'auto-pass') return { label: 'Automated checks clear', cls: 'success' };
-  return { label: 'Manual review required', cls: 'neutral' };
+  return { label: 'No automated rule mapped', cls: 'neutral' };
+}
+
+function manualStatusLabel(item) {
+  if (item.status === 'pass') return { label: 'Manual: Pass', cls: 'success' };
+  if (item.status === 'fail') return { label: 'Manual: Fail', cls: 'critical' };
+  if (item.status === 'na') return { label: 'Manual: Not applicable', cls: 'neutral' };
+  return { label: 'Manual: Not reviewed', cls: 'neutral' };
+}
+
+function updateManualItemDom(item) {
+  if (!item?.id) return;
+  const container = document.querySelector(`[data-manual-item="${CSS.escape(item.id)}"]`);
+  if (!container) return;
+  const manual = manualStatusLabel(item);
+  const badge = container.querySelector('[data-manual-badge]');
+  if (badge) {
+    badge.className = `badge ${manual.cls}`;
+    badge.textContent = manual.label;
+    badge.setAttribute('style', 'font-size:9px');
+  }
+  const conflict = ['pass', 'na'].includes(item.status) && item.autoStatus === 'fail';
+  const conflictEl = container.querySelector('[data-manual-conflict]');
+  if (conflictEl) conflictEl.hidden = !conflict;
+  if (item.principle && state.detail?.manual?.criteria) {
+    const items = state.detail.manual.criteria.filter((criterion) => String(criterion.principle) === String(item.principle));
+    const reviewed = items.filter((criterion) => criterion.status && criterion.status !== 'not-reviewed').length;
+    const summary = document.querySelector(`[data-manual-principle="${CSS.escape(String(item.principle))}"]`);
+    if (summary) summary.textContent = `${reviewed} of ${items.length} recorded`;
+  }
 }
 
 function manualItem(item) {
   const auto = autoStatusLabel(item);
+  const manual = manualStatusLabel(item);
   const first = item.findings?.[0];
   const conflict = ['pass', 'na'].includes(item.status) && item.autoStatus === 'fail';
   return `<div class="manual-item" data-manual-item="${esc(item.id)}">
@@ -2923,6 +2953,7 @@ function manualItem(item) {
       <h3>${esc(item.name)} <span class="chip soft" style="font-size:9.5px">${item.version === '508' ? 'Section 508 requirement' : `${esc(item.level)} · WCAG ${esc(item.version)}`}</span></h3>
       <p class="criterion-summary">${esc(item.summary)}</p>
       <div class="criterion-foot">
+        <span class="badge ${manual.cls}" data-manual-badge="${esc(item.id)}" style="font-size:9px">${esc(manual.label)}</span>
         <span class="badge ${auto.cls}" style="font-size:9px">${esc(auto.label)}</span>
         ${item.findingCount ? `<button type="button" class="link-button" data-action="view-finding" data-id="${esc(first.id)}">${plural(item.findingCount, 'related finding')} · view evidence</button>` : '<span class="auto-status">No automated findings mapped</span>'}
       </div>
@@ -2937,7 +2968,7 @@ function manualItem(item) {
       </select>
       <label class="sr-only" for="manual-note-${esc(item.id)}">Review note for ${esc(item.id)}</label>
       <textarea class="input" id="manual-note-${esc(item.id)}" rows="1" data-manual-note data-criterion="${esc(item.id)}" placeholder="Evidence or note…">${esc(item.note || '')}</textarea>
-      ${conflict ? '<p class="manual-conflict" role="status">Manual status conflicts with an automated failure. Both statuses will appear in the report.</p>' : ''}
+      <p class="manual-conflict" data-manual-conflict="${esc(item.id)}" role="status" ${conflict ? '' : 'hidden'}>Manual status conflicts with an automated failure. Both statuses will appear in the report.</p>
     </div>
   </div>`;
 }
@@ -3877,6 +3908,7 @@ async function saveManual(criterionId, status, note) {
   item.status = status;
   item.note = note;
   updateManualProgressDom();
+  updateManualItemDom(item);
   try {
     await api(`/api/audits/${encodeURIComponent(state.detail.audit.id)}/manual`, {
       method: 'POST',
@@ -3887,6 +3919,7 @@ async function saveManual(criterionId, status, note) {
     item.status = previous.status;
     item.note = previous.note;
     updateManualProgressDom();
+    updateManualItemDom(item);
     toast(error.message, 'error');
   }
 }
