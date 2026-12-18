@@ -179,6 +179,7 @@ const state = {
   selected: new Set(),
   filter: { q: '', severity: 'all', layer: 'all', device: 'all' },
   showProcess: false,
+  workflowIntroSeen: {},
   solutionDraft: null,
   solutionText: '',
   daxaOpen: false,
@@ -1084,6 +1085,9 @@ function render() {
   }
   updateBulkbar();
   updateManualProgressDom();
+  if (main.querySelector('.workflow-modal')) {
+    setTimeout(() => main.querySelector('.workflow-modal-close')?.focus(), 60);
+  }
   if (route.name === 'audit') startAgentPolling();
   if (state.focusAfterRender) {
     const target = document.getElementById(state.focusAfterRender);
@@ -2001,6 +2005,33 @@ function propsStatusNeedsReview(proposals) {
   return proposals.some((proposal) => proposal.status === 'needs-review');
 }
 
+function workflowIntroKey(auditId) {
+  return `wcga.workflow-intro-seen.${auditId}`;
+}
+
+function workflowIntroSeen(auditId) {
+  if (!auditId) return true;
+  if (state.workflowIntroSeen?.[auditId]) return true;
+  try {
+    return localStorage.getItem(workflowIntroKey(auditId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function dismissWorkflowIntro(auditId = state.detail?.audit?.id) {
+  if (!auditId) return;
+  state.workflowIntroSeen = { ...(state.workflowIntroSeen || {}), [auditId]: true };
+  try { localStorage.setItem(workflowIntroKey(auditId), '1'); } catch { /* storage can be unavailable */ }
+}
+
+function workflowIntroVisible(detail) {
+  const auditId = detail?.audit?.id;
+  if (!auditId || !detail.findings?.length) return false;
+  if (detail.workflow?.completed) return false;
+  return !workflowIntroSeen(auditId);
+}
+
 function renderCompletedClean(detail) {
   const wf = detail.workflow || {};
   const findings = detail.findings;
@@ -2053,18 +2084,37 @@ function renderFindingsTab(detail) {
   const selectedCount = state.selected.size;
   const fixesReady = auditFixesReady();
   const hasSource = Boolean(detail.audit?.source_root);
+  const showIntro = workflowIntroVisible(detail);
   const deviceCounts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map((device) => [device, findings.filter((finding) => finding.page?.viewport === device).length]));
   return `<section aria-labelledby="findings-heading">
     <h2 class="sr-only" id="findings-heading">Findings and solutions</h2>
-    ${renderWorkflowSummary(detail)}
+    ${showIntro ? `<div class="workflow-modal-backdrop" data-action="close-workflow-modal">
+      <div class="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
+        <button class="icon-button close workflow-modal-close" type="button" data-action="close-workflow-modal" aria-label="Close review guide">${icon('close')}</button>
+        ${renderWorkflowSummary(detail)}
+        <div class="workflow-modal-foot">
+          <button class="btn accent" type="button" data-action="close-workflow-modal">Got it — show findings</button>
+        </div>
+      </div>
+    </div>` : ''}
     ${renderProcessPanel(detail)}
     <div class="section-head findings-head">
       <div>
         <h2>Findings</h2>
-        <p>Each finding has its own evidence, manual solution and Agent fix. Select several for an agent plan, or use Global fix for every automated finding.</p>
+        <p>Each finding has its own evidence, manual solution and Agent fix. Select several for an agent plan, or use Global fix for every finding.</p>
       </div>
-      <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="chip soft">${wf.solved} / ${wf.total} resolved</span>
+        <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
+      </div>
     </div>
+    ${wf.allResolved && !wf.completed ? `<div class="workflow-ready workflow-ready-inline">
+      <div><strong>All findings are resolved.</strong><span>Review the changes, then mark this audit workflow as solved.</span></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn small" type="button" data-action="show-before-after">Review changes</button>
+        <button class="btn accent small" type="button" data-action="mark-solved" ${state.busy ? 'disabled' : ''}>Mark as solved</button>
+      </div>
+    </div>` : ''}
     <div class="device-filter" role="group" aria-label="Filter findings by device">
       ${[['all', 'All devices', findings.length], ['desktop', 'Desktop', deviceCounts.desktop], ['tablet', 'Tablet', deviceCounts.tablet], ['mobile', 'Mobile', deviceCounts.mobile]]
         .filter(([value, , count]) => value === 'all' || count > 0 || state.filter.device === value)
@@ -4605,6 +4655,13 @@ document.addEventListener('click', async (event) => {
     return;
   }
   const action = actionEl.dataset.action;
+  if (action === 'close-workflow-modal') {
+    if (actionEl.classList.contains('workflow-modal-backdrop') && event.target !== actionEl) return;
+    dismissWorkflowIntro();
+    render();
+    return;
+  }
+  if (actionEl.closest('.workflow-modal')) dismissWorkflowIntro();
 
   if (action === 'auth-mode') {
     resetAuth({ mode: actionEl.dataset.mode === 'signup' ? 'signup' : 'login' });
@@ -5415,6 +5472,11 @@ document.addEventListener('submit', async (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
+    if (document.querySelector('.workflow-modal')) {
+      dismissWorkflowIntro();
+      render();
+      return;
+    }
     if (state.profileOpen) { closeProfileModal(); return; }
     if (state.projectEdit) { closeProjectEditor(); return; }
     if (state.projectData) { closeProjectData(); return; }
@@ -5425,8 +5487,8 @@ document.addEventListener('keydown', (event) => {
       return;
     }
   }
-  if (event.key === 'Tab' && (state.drawer || state.projectEdit || state.projectData || state.profileOpen)) {
-    const modal = document.querySelector(state.profileOpen ? '.profile-modal' : state.projectEdit ? '.project-edit-modal' : state.projectData ? '.project-data-modal' : '.drawer');
+  if (event.key === 'Tab' && (state.drawer || state.projectEdit || state.projectData || state.profileOpen || document.querySelector('.workflow-modal'))) {
+    const modal = document.querySelector('.workflow-modal') || document.querySelector(state.profileOpen ? '.profile-modal' : state.projectEdit ? '.project-edit-modal' : state.projectData ? '.project-data-modal' : '.drawer');
     if (!modal) return;
     const focusable = [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
       .filter((el) => !el.disabled && el.offsetParent !== null);
