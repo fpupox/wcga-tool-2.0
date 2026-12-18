@@ -180,7 +180,8 @@ async function runAuditJob(audit, { verification = false } = {}) {
       try {
         const scanned = await scanPage({
           browser, audit, url, standard, coverage, includeBestPractices,
-          viewports, interactionStates,
+          viewports, interactionStates: verification ? false : interactionStates,
+          verification,
         });
         scannedUrls.push(url);
         pageRows.push(...scanned.pageRows);
@@ -276,7 +277,7 @@ function pruneQueue(queue, seen, links, maxPages, scannedCount) {
   }
 }
 
-async function scanPage({ browser, audit, url, standard, coverage, includeBestPractices, viewports, interactionStates = true }) {
+async function scanPage({ browser, audit, url, standard, coverage, includeBestPractices, viewports, interactionStates = true, verification = false }) {
   const { context, page } = await newPage(browser, { viewport: { width: 1440, height: 900 } });
   const pageRows = [];
   const findings = [];
@@ -350,9 +351,11 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
         meta.a11yTreeError = error.message;
       }
 
-      try {
-        meta.typography = await collectTypography(page);
-      } catch { /* typography review is best-effort */ }
+      if (!verification) {
+        try {
+          meta.typography = await collectTypography(page);
+        } catch { /* typography review is best-effort */ }
+      }
 
       if (viewportName === 'desktop') {
         meta.network = {
@@ -368,10 +371,14 @@ async function scanPage({ browser, audit, url, standard, coverage, includeBestPr
 
       const unique = dedupeFindings(pageFindings);
       for (const finding of unique) finding.auditId = audit.id;
-      await resolveNodeEvidence(page, unique);
-      const evidence = await captureEvidence(page, {
-        auditId: audit.id, pageId, findings: unique, viewportName,
-      });
+      // Verification only needs the re-scanned rules and node counts. Avoid
+      // full-page screenshots, per-node crops and interaction replays so a
+      // targeted fix check returns in seconds instead of minutes on large HTML.
+      const evidence = verification
+        ? { width: viewportSize.width, height: viewportSize.height, screenshot: null, annotatedScreenshot: null }
+        : (await resolveNodeEvidence(page, unique), await captureEvidence(page, {
+          auditId: audit.id, pageId, findings: unique, viewportName,
+        }));
 
       meta.axe = axeSummary;
       meta.customChecks = unique.filter((f) => f.layer === 'custom').map((f) => f.ruleId);

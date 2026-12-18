@@ -93,7 +93,7 @@ export function buildAuditDetail(auditId) {
       total: findings.length,
       solved: findings.filter((finding) => finding.solved).length,
       remaining: findings.filter((finding) => !finding.solved).length,
-      allResolved: findings.length > 0 && findings.every((finding) => finding.solved),
+      allResolved: findings.every((finding) => finding.solved),
       completed: Boolean(outcome?.solved_at),
       outcome: outcome ? {
         solvedAt: outcome.solved_at,
