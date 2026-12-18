@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AUDIT_DATA_DIR, PROJECTS_DIR } from './config.js';
+import { AUDIT_DATA_DIR, BACKUP_DIR, PROJECTS_DIR } from './config.js';
 import { getAudit, getFindings, getManualChecks, getPages, getProposals, listAudits } from './db.js';
 import { slugify } from './util.js';
 import { createZip } from './zip.js';
@@ -32,7 +32,7 @@ export function projectKeyForAudit(audit, seen = new Set()) {
   return `${audit.source_type}:${String(audit.source || '').toLowerCase()}`;
 }
 
-function projectOwnerAudit(audit) {
+export function rootAuditFor(audit) {
   let current = audit;
   const seen = new Set();
   while (current?.verificationOf && !seen.has(current.id)) {
@@ -191,7 +191,7 @@ function syncAudit(folder, project, audit, audits) {
 export function syncProjectForAudit(auditId) {
   const audit = getAudit(auditId);
   if (!audit) throw new Error('Audit not found.');
-  const owner = projectOwnerAudit(audit);
+  const owner = rootAuditFor(audit);
   const key = projectKeyForAudit(audit);
   const folder = ensureProjectFolder(owner);
   const project = readProject(folder) || {
@@ -243,6 +243,81 @@ function projectView(folder, project, audit) {
 
 export function getProjectData(auditId) {
   return syncProjectForAudit(auditId);
+}
+
+function dateFolderStamp(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
+}
+
+/**
+ * Save a reviewable snapshot for every applied change set:
+ *   <project folder>/change-sets/<project-name>-<date>/reviewed/  (before)
+ *   <project folder>/change-sets/<project-name>-<date>/updated/   (after)
+ * Both folders contain the full reviewed source tree, with the touched files
+ * restored from backups in `reviewed` and the patched source left in `updated`.
+ */
+export function createChangeSetSnapshot({ audit, proposal, result }) {
+  if (!audit?.source_root || !fs.existsSync(audit.source_root)) throw new Error('The source folder is unavailable for a change-set snapshot.');
+  const project = syncProjectForAudit(audit.id);
+  const owner = rootAuditFor(audit) || audit;
+  const projectName = projectDisplayName(owner);
+  const base = slugify(projectName) || 'project';
+  const changeSetsRoot = path.join(project.folder, 'change-sets');
+  fs.mkdirSync(changeSetsRoot, { recursive: true });
+  let folderName = `${base}-${dateFolderStamp()}`;
+  let setAbs = path.join(changeSetsRoot, folderName);
+  let counter = 2;
+  while (fs.existsSync(setAbs)) {
+    folderName = `${base}-${dateFolderStamp()}-${counter}`;
+    setAbs = path.join(changeSetsRoot, folderName);
+    counter += 1;
+  }
+  const reviewedDir = path.join(setAbs, 'reviewed');
+  const updatedDir = path.join(setAbs, 'updated');
+  fs.mkdirSync(setAbs, { recursive: true });
+  fs.cpSync(audit.source_root, updatedDir, { recursive: true });
+  fs.cpSync(audit.source_root, reviewedDir, { recursive: true });
+  for (const backup of result.backups || []) {
+    const backupAbs = path.resolve(BACKUP_DIR, backup.backup);
+    if (!fs.existsSync(backupAbs)) continue;
+    const target = path.resolve(reviewedDir, backup.file);
+    if (!target.startsWith(path.resolve(reviewedDir) + path.sep)) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(backupAbs, target);
+  }
+  const createdAt = new Date().toISOString();
+  const relative = path.relative(project.folder, setAbs).replaceAll('\\', '/');
+  const manifest = {
+    projectName,
+    projectKey: project.key,
+    auditId: audit.id,
+    proposalId: proposal.id,
+    createdAt,
+    appliedAt: proposal.apply?.appliedAt || result.backedUpAt || Date.now(),
+    filesChanged: result.files || [],
+    patches: (proposal.patches || []).map((patch) => ({
+      id: patch.id,
+      findingId: patch.findingId || null,
+      ruleId: patch.ruleId || null,
+      file: patch.file,
+      explanation: patch.explanation || '',
+      confidence: patch.confidence || 'medium',
+    })),
+    folders: { reviewed: 'reviewed', updated: 'updated' },
+    note: 'reviewed contains the source before this change set; updated contains the source after the change set.',
+  };
+  fs.writeFileSync(path.join(setAbs, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  return {
+    name: folderName,
+    folder: setAbs,
+    relative,
+    reviewed: `${relative}/reviewed`,
+    updated: `${relative}/updated`,
+    manifest: `${relative}/manifest.json`,
+    filesChanged: result.files || [],
+    createdAt,
+  };
 }
 
 export function syncAllProjects() {

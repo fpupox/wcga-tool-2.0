@@ -49,11 +49,12 @@ the complete find → fix → verify loop can be exercised locally.
 | Devices | Desktop, tablet and mobile scans by default, with per-device finding filters and a visible browser option for debugging |
 | Manual review | A persistent record for the applicable WCAG A/AA criteria plus Section 508 ICT requirements, grouped by principle |
 | ADA reference | Searchable local index of all 1,025 sections of the official U.S. Access Board ADA Standards, with citations and agent grounding |
-| Agent | **DAXA**, the in-workspace accessibility bot: deterministic local engine by default, optional OpenAI-compatible endpoint or local OpenCode API, per-project source folders, five specialist skills and a Local/API switch |
-| Fix everything | Drafts every viable automated finding into one checked change set, backs up every touched file, applies it, then starts verification |
-| Change history | Each applied proposal is a saved checkpoint with the changed files, patch diff, verification link and a **Restore to before this step** action |
-| Approval gate | Draft → human review → apply or reject; backups are written before any source file is touched |
-| Verification | Applies a patch, re-renders the local target, compares before/after findings, and marks the proposal verified, needs review, or applied/manual-deploy |
+| Agent | **DAXA**, shown as a floating bubble at the bottom-right of an audit: deterministic local engine by default, optional OpenRouter free router / OpenAI-compatible endpoint or local OpenCode API, per-project source folders, specialist skills and a Local/API switch |
+| Simple review workflow | A four-step findings checklist: choose findings, enter a manual solution or use Agent fix / Global fix, inspect before/after verification, then mark the audit solved with review or reverse-change actions |
+| Fix everything | Global fix drafts every viable automated finding into one checked change set, backs up every touched file, applies or pauses for review, then starts verification |
+| Change history | Each applied proposal is a saved checkpoint with changed files, patch diff, verification link, a local **reviewed/** + **updated/** copy under `projects/<project>/change-sets/<project>-<date>/`, and a **Restore to before this step** action |
+| Approval gate | Draft → human review → apply or reject; backups are written before any source file is touched. Known rules use deterministic local edits, and the API model is never trusted to invent source text. |
+| Verification | Applies a patch, re-renders the local target, compares the same rule/layer family before and after, and marks the proposal verified, needs review, or applied/manual-deploy |
 | Reports | Standalone HTML with embedded evidence, JSON, CSV, and PDF |
 | UX guarantees | No overlays, no numerical score, no automated compliance claim |
 
@@ -137,14 +138,18 @@ npm run build:agent-ui
 4. The project name is assigned from the source. Open the project and inspect the summary,
    findings, project solution library and design tools.
 5. Open a finding, inspect the evidence and recipe, and select one or more findings.
-6. Choose **Draft fix plan**, review the source diff, then **Apply & re-scan**.
-7. The agent backs up the file, applies the patch, starts a verification audit, and reports
-   the targeted findings as resolved or still remaining.
-8. Open the **Agent** tab and try **Fix everything** to let DAXA draft and apply every viable
-   automated finding in one step. Then open **Changes**, inspect the diff, and use **Restore to
-   before Step 1** to put the source back exactly as it was.
+6. For each finding, use **Enter solution** to record a manual resolution or **Agent fix** to
+   draft a source patch; or select findings and choose **Agent fix selected** / **Global fix**.
+7. Open **Show process**, review the source diff, then **Apply & re-scan**. The agent backs up
+   every touched file, writes a local before/after copy under the project folder, starts a
+   verification audit, and reports targeted findings as resolved or remaining.
+8. Use **Before & after** or **Show process** to inspect drafts and changed code. Once every
+   finding is resolved, choose **Mark as solved** for the clean done view; **Review changes**
+   and **Reverse changes** remain available from that view. The DAXA assistant is a bubble at
+   the bottom-right corner.
 9. From the project library or audit header, use **Re-audit** to run the same source and
-   standard again.
+   standard again. A full re-audit is a separate normal audit of the patched source, distinct
+   from the targeted verification scan.
 
 ### Scan layers
 
@@ -164,7 +169,7 @@ the audit with a visible Chromium window for debugging.
 ### Project workspace and design tools
 
 The internal workspace keeps the audit and the solution library together. A project has
-tabs for **Findings**, **Solutions**, **Tools**, **Manual review**, **Agent** and **Pages**.
+tabs for **Findings**, **Solutions**, **Tools**, **Manual review** and **Pages**.
 
 - **Findings** can be filtered by **All devices**, **Desktop**, **Tablet** or **Mobile**.
 - **Solutions** is the project-specific library: every detected rule is paired with impact,

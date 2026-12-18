@@ -178,6 +178,10 @@ const state = {
   },
   selected: new Set(),
   filter: { q: '', severity: 'all', layer: 'all', device: 'all' },
+  showProcess: false,
+  solutionDraft: null,
+  solutionText: '',
+  daxaOpen: false,
   drawer: null,
   drawerTrigger: null,
   agentChat: [],
@@ -566,9 +570,10 @@ function parseRoute() {
   }
   if (parts[0] === 'new') return { name: 'workspace', section: 'projects', focusForm: true };
   if (parts[0] === 'audit') {
-    const tab = ['findings', 'solutions', 'tools', 'manual', 'agent', 'pages'].includes(parts[2]) ? parts[2] : 'findings';
+    const requestedTab = parts[2] === 'agent' ? 'findings' : parts[2];
+    const tab = ['findings', 'solutions', 'tools', 'manual', 'pages'].includes(requestedTab) ? requestedTab : 'findings';
     const tool = tab === 'tools' && parts[3] ? decodeURIComponent(parts[3]) : null;
-    return { name: 'audit', id: parts[1], tab, tool };
+    return { name: 'audit', id: parts[1], tab, tool, legacyProcess: parts[2] === 'agent' };
   }
   if (parts[0] === 'recipes') return { name: 'recipes' };
   if (parts[0] === 'tools') return { name: 'workspace', section: 'tools' };
@@ -1081,6 +1086,40 @@ function render() {
   }
   if (state.drawer) renderDrawer();
   if (state.projectEdit) renderProjectEditor();
+  syncDaxaDock();
+}
+
+function syncDaxaDock() {
+  const dock = document.getElementById('daxa-dock');
+  if (!dock) return;
+  const auditId = state.route.name === 'audit' && state.detail?.audit?.id ? state.detail.audit.id : '';
+  const canShow = Boolean(state.session && auditId);
+  dock.hidden = !canShow;
+  if (!canShow) {
+    state.daxaOpen = false;
+    const mount = document.getElementById('daxa-mount');
+    if (mount) {
+      mount.innerHTML = '';
+      delete mount.dataset.auditId;
+    }
+    return;
+  }
+  const panel = document.getElementById('daxa-panel');
+  const launcher = document.getElementById('daxa-launcher');
+  dock.classList.toggle('open', state.daxaOpen);
+  if (panel) panel.hidden = !state.daxaOpen;
+  if (launcher) {
+    launcher.setAttribute('aria-expanded', String(state.daxaOpen));
+    launcher.setAttribute('aria-label', state.daxaOpen ? 'Close DAXA accessibility agent' : 'Open DAXA accessibility agent');
+    const label = launcher.querySelector('.daxa-bubble-label');
+    if (label) label.textContent = state.daxaOpen ? 'Close DAXA' : 'Ask DAXA';
+  }
+  const mount = document.getElementById('daxa-mount');
+  if (mount && mount.dataset.auditId !== auditId) {
+    const configured = state.detail?.agent?.mode === 'llm' ? 'llm' : 'local';
+    mount.dataset.auditId = auditId;
+    mount.innerHTML = `<wcga-agent-chat audit-id="${esc(auditId)}" mode="${esc(configured)}"></wcga-agent-chat>`;
+  }
 }
 
 let workspaceScrollRaf = null;
@@ -1180,7 +1219,6 @@ function tabs(auditId, active, counts) {
     ['solutions', 'Solutions', counts.solutions],
     ['tools', 'Tools', null],
     ['manual', 'Manual review', counts.manual],
-    ['agent', 'Agent', counts.agent],
     ['pages', 'Pages', counts.pages],
   ];
   return `<nav class="tabs" aria-label="Audit sections">
@@ -1773,8 +1811,7 @@ function renderAuditContent(detail) {
   const tabHtml = tab === 'solutions' ? renderSolutionsTab(detail)
     : tab === 'tools' ? renderToolsTab(detail, state.route.tool)
       : tab === 'manual' ? renderManualTab(detail)
-        : tab === 'agent' ? renderAgentTab(detail)
-          : tab === 'pages' ? renderPagesTab(detail)
+        : tab === 'pages' ? renderPagesTab(detail)
             : renderFindingsTab(detail);
 
   return `<div class="page">
@@ -1788,7 +1825,7 @@ function renderAuditContent(detail) {
         const techPart = profileName.toLowerCase().includes(techLabel.toLowerCase()) ? '' : `<span>·</span><span>${esc(techLabel)}</span>`;
         return `${targetDisplay(audit, pageTitle || fullTarget(audit))}<span>·</span><span>${esc(profileName)}</span>${techPart}${sourceText}<span>·</span><span>${esc(fmtDate(audit.created_at))}</span>`;
       })(),
-      actions: `<button class="btn" type="button" data-action="reaudit-project" data-id="${esc(audit.id)}">Re-audit</button>
+      actions: `<button class="btn" type="button" data-action="reaudit-project" data-id="${esc(audit.id)}">${audit.verificationOf ? 'Run full re-audit' : 'Re-audit'}</button>
         <button class="btn" type="button" data-action="edit-project" data-id="${esc(audit.id)}">${icon('folder')} Edit project</button>
         <button class="btn" type="button" data-action="project-data" data-id="${esc(audit.id)}">${icon('folder')} Project data</button>
         ${audit.source_type === 'html' ? `<a class="btn" href="/api/audits/${esc(audit.id)}/source" download>Download HTML</a>` : ''}
@@ -1805,6 +1842,11 @@ function renderAuditContent(detail) {
           </div>
         </details>`,
     })}
+    ${audit.verificationOf ? `<div class="warning-box" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      ${icon('alert')}
+      <div style="flex:1;min-width:240px"><strong>This is a targeted verification scan, not a full audit.</strong> It checks whether the applied patch cleared its targets. Run a separate full re-audit from the patched source to inspect all changes, remaining findings and manual-review items.</div>
+      <button class="btn accent" type="button" data-action="reaudit-project" data-id="${esc(audit.id)}">Run full re-audit for manual review</button>
+    </div>` : ''}
     ${tabs(audit.id, tab, counts)}
     ${tab === 'findings' ? `<h2 class="sr-only">Audit summary</h2>${renderSummaryStrip(detail)}` : ''}
     <div class="audit-profile-strip">
@@ -1868,13 +1910,140 @@ function renderSummaryStrip(detail) {
   </div>`;
 }
 
+function activeChangeProposals(detail) {
+  return (detail.proposals || []).filter((proposal) => (
+    ['applied', 'verifying', 'verified', 'needs-review'].includes(proposal.status) && proposal.apply
+  ));
+}
+
+function findingWorkflowBadge(finding) {
+  if (finding.solved) {
+    return `<span class="badge success">${finding.workflowStatus === 'manual-solved' ? 'Solved · manual' : 'Fixed · verified'}</span>`;
+  }
+  if (finding.fixStatus === 'needs-review') return '<span class="badge moderate">Fix needs review</span>';
+  if (finding.fixStatus === 'verifying') return '<span class="badge best-practice">Verification running</span>';
+  if (finding.fixStatus === 'applied') return '<span class="badge neutral">Applied · verification pending</span>';
+  return '';
+}
+
+function renderWorkflowSummary(detail) {
+  const wf = detail.workflow || { total: detail.findings.length, solved: 0, remaining: detail.findings.length, allResolved: false, completed: false };
+  const findings = detail.findings;
+  const fixesReady = auditFixesReady();
+  const hasSource = Boolean(detail.audit?.source_root);
+  const pct = wf.total ? Math.round((wf.solved / wf.total) * 100) : 100;
+  const proposals = detail.proposals || [];
+  const drafts = proposals.filter((proposal) => proposal.status === 'draft');
+  const verifying = proposals.filter((proposal) => proposal.status === 'verifying');
+  const active = activeChangeProposals(detail);
+  const latestSet = active.map((proposal) => proposal.apply?.changeSet).find(Boolean);
+  return `<section class="workflow-card" aria-labelledby="workflow-title">
+    <div class="workflow-head">
+      <div>
+        <span class="kicker">Simple review process</span>
+        <h2 id="workflow-title">${wf.completed ? 'Done' : wf.allResolved ? 'Every finding has a resolution' : 'Resolve the findings step by step'}</h2>
+        <p>Choose the findings below. For each one, type a manual solution or let DAXA patch the source. Source edits are approval-gated, backed up, verified by a re-scan, and saved with before/after copies.</p>
+      </div>
+      <div class="workflow-progress" aria-label="${wf.solved} of ${wf.total} findings resolved">
+        <strong>${wf.solved}<small> / ${wf.total}</small></strong>
+        <span>resolved</span>
+        <div class="workflow-meter"><span style="width:${pct}%"></span></div>
+      </div>
+    </div>
+    <ol class="workflow-steps">
+      <li class="${wf.total ? 'done' : ''}"><span>1</span><div><strong>Choose findings</strong><small>Use the checkboxes for a group, or work one finding at a time.</small></div></li>
+      <li class="${wf.solved ? 'done' : ''}"><span>2</span><div><strong>Solve individually or globally</strong><small>Enter a manual solution, use Agent fix, or run Global fix for all automated findings.</small></div></li>
+      <li class="${active.length ? 'done' : ''}"><span>3</span><div><strong>Check before &amp; after</strong><small>Every applied edit creates a local reviewed/ and updated/ copy and runs a targeted verification scan.</small></div></li>
+      <li class="${wf.completed ? 'done' : ''}"><span>4</span><div><strong>Mark solved or reverse</strong><small>When every finding is resolved, mark the workflow done. You can still review or reverse changes.</small></div></li>
+    </ol>
+    <div class="workflow-actions">
+      <button class="btn accent small" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Start an audit with uploaded source to patch code'}">Global fix ${icon('spark')}</button>
+      <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
+      ${active.length ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
+      ${drafts.length ? `<button class="chip warning-chip" type="button" data-action="toggle-process">${plural(drafts.length, 'draft plan')} ready · review in process</button>` : ''}
+      ${verifying.length ? '<span class="chip best-practice">Verification scan running…</span>' : ''}
+      ${propsStatusNeedsReview(active) ? `<button class="chip warning-chip" type="button" data-action="toggle-process">Verification needs review</button>` : ''}
+    </div>
+    ${wf.allResolved && !wf.completed ? `<div class="workflow-ready">
+      <div><strong>All findings are resolved.</strong><span>Review the changes, then mark this audit workflow as solved.</span></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn small" type="button" data-action="show-before-after">Review changes</button>
+        <button class="btn accent small" type="button" data-action="mark-solved" ${state.busy ? 'disabled' : ''}>Mark as solved</button>
+      </div>
+    </div>` : ''}
+    ${latestSet ? `<p class="change-set-path">Local review copy: <code>${esc(latestSet.folder)}</code> <span class="muted">reviewed/ + updated/</span></p>` : ''}
+    ${!hasSource && findings.length ? `<p class="tiny muted" style="margin:10px 2px 0">This audit has no linked source file, so manual solutions are available. Start a new audit with uploaded HTML or a folder to let DAXA edit code.</p>` : ''}
+  </section>`;
+}
+
+function propsStatusNeedsReview(proposals) {
+  return proposals.some((proposal) => proposal.status === 'needs-review');
+}
+
+function renderCompletedClean(detail) {
+  const wf = detail.workflow || {};
+  const findings = detail.findings;
+  const verified = findings.filter((finding) => finding.workflowStatus === 'fixed-verified').length;
+  const manual = findings.filter((finding) => finding.workflowStatus === 'manual-solved').length;
+  const active = activeChangeProposals(detail);
+  const latestSet = active.map((proposal) => proposal.apply?.changeSet).find(Boolean);
+  return `<section class="done-card" aria-labelledby="done-title">
+    <div class="done-mark" aria-hidden="true">${icon('check')}</div>
+    <span class="kicker">Workflow complete</span>
+    <h2 id="done-title">Done — all findings are resolved</h2>
+    <p>${esc(plural(wf.total || 0, 'finding'))} resolved${wf.outcome?.solvedAt ? ` · marked solved ${esc(fmtDate(wf.outcome.solvedAt))}` : ''}. Automated fixes passed their targeted verification scan; manual solutions are recorded against their findings.</p>
+    <div class="done-stats">
+      <div><strong>${verified}</strong><span>verified by re-scan</span></div>
+      <div><strong>${manual}</strong><span>manual solutions</span></div>
+      <div><strong>${active.length}</strong><span>applied change set${active.length === 1 ? '' : 's'}</span></div>
+    </div>
+    <div class="done-actions">
+      <button class="btn accent" type="button" data-action="show-before-after">Before &amp; after</button>
+      <button class="btn" type="button" data-action="toggle-process">Show process</button>
+      ${active.length ? `<button class="btn danger" type="button" data-action="reverse-changes" ${state.busy ? 'disabled' : ''}>Reverse changes</button>` : ''}
+      <button class="btn ghost" type="button" data-action="reopen-audit" ${state.busy ? 'disabled' : ''}>Reopen workflow</button>
+    </div>
+    ${latestSet ? `<p class="change-set-path">Local review copy: <code>${esc(latestSet.folder)}</code> <span class="muted">reviewed/ + updated/</span></p>` : ''}
+    <p class="tiny muted done-hint">Drafts, patches and all changed code stay hidden until you click <strong>Show process</strong>.</p>
+  </section>`;
+}
+
+function renderProcessPanel(detail) {
+  if (!state.showProcess) return '';
+  const proposals = detail.proposals || [];
+  return `<section class="process-panel" aria-labelledby="process-title">
+    <div class="section-head">
+      <div>
+        <h2 id="process-title">Show process</h2>
+        <p>Every draft, patch, verification scan, before/after diff and local review-copy folder in one place.</p>
+      </div>
+      <button class="btn small" type="button" data-action="toggle-process">Hide process</button>
+    </div>
+    ${proposals.length ? `<div class="proposal-list">${proposals.map((proposal) => proposalCard(proposal, detail)).join('')}</div>` : '<div class="empty-mini">No fix drafts yet. Use Agent fix on a finding or Global fix to draft one.</div>'}
+  </section>`;
+}
+
 function renderFindingsTab(detail) {
   const findings = detail.findings;
+  const wf = detail.workflow || { total: findings.length, solved: findings.filter((finding) => finding.solved).length };
+  if (wf.completed && !state.showProcess) {
+    return `<section aria-labelledby="findings-heading">${renderCompletedClean(detail)}</section>`;
+  }
   const selectedCount = state.selected.size;
   const fixesReady = auditFixesReady();
+  const hasSource = Boolean(detail.audit?.source_root);
   const deviceCounts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map((device) => [device, findings.filter((finding) => finding.page?.viewport === device).length]));
   return `<section aria-labelledby="findings-heading">
     <h2 class="sr-only" id="findings-heading">Findings and solutions</h2>
+    ${renderWorkflowSummary(detail)}
+    ${renderProcessPanel(detail)}
+    <div class="section-head findings-head">
+      <div>
+        <h2>Findings</h2>
+        <p>Each finding has its own evidence, manual solution and Agent fix. Select several for an agent plan, or use Global fix for every automated finding.</p>
+      </div>
+      <button class="btn small" type="button" data-action="toggle-process">${state.showProcess ? 'Hide process' : 'Show process'}</button>
+    </div>
     <div class="device-filter" role="group" aria-label="Filter findings by device">
       ${[['all', 'All devices', findings.length], ['desktop', 'Desktop', deviceCounts.desktop], ['tablet', 'Tablet', deviceCounts.tablet], ['mobile', 'Mobile', deviceCounts.mobile]]
         .filter(([value, , count]) => value === 'all' || count > 0 || state.filter.device === value)
@@ -1899,19 +2068,19 @@ function renderFindingsTab(detail) {
         <option value="review" ${state.filter.layer === 'review' ? 'selected' : ''}>Needs review</option>
         <option value="best-practice" ${state.filter.layer === 'best-practice' ? 'selected' : ''}>Best practice</option>
       </select>
-      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady ? 'disabled' : ''} title="${fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish'}">Apply all ${icon('spark')}</button>
+      <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft and apply every viable automated fix in one change set' : 'Wait for the audit scan to finish') : 'Upload source to patch code'}">Global fix ${icon('spark')}</button>
     </div>
     <div id="bulkbar" class="bulkbar" ${selectedCount ? '' : 'hidden'}>
       <span class="count" id="bulk-count">${plural(selectedCount, 'finding')} selected</span>
       <span class="spacer"></span>
-      <button class="btn accent small" type="button" data-action="draft-selected" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix plan for the selected findings' : 'Wait for the audit scan to finish'}">Draft fix plan ${icon('spark')}</button>
+      <button class="btn accent small" type="button" data-action="draft-selected" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix plan for the selected findings' : 'Wait for the audit scan to finish'}">Agent fix selected ${icon('spark')}</button>
       <button class="btn small" type="button" data-action="clear-selection">Clear</button>
     </div>
     ${findings.length ? `<div class="findings-list" id="findings-list">
       ${findings.map(findingRow).join('')}
       <div id="finding-filter-empty" class="findings-empty" hidden>No findings match this filter. Clear the search or choose a different severity.</div>
     </div>
-    <p class="finding-count-label"><span data-visible-count>${findings.length}</span> of ${findings.length} findings shown${findings.some((finding) => finding.fixStatus === 'verified') ? ` · ${findings.filter((finding) => finding.fixStatus === 'verified').length} marked verified fixed` : ''}</p>` : `<div class="empty-state">
+    <p class="finding-count-label"><span data-visible-count>${findings.length}</span> of ${findings.length} findings shown${findings.some((finding) => finding.solved) ? ` · ${findings.filter((finding) => finding.solved).length} resolved` : ''}</p>` : `<div class="empty-state">
       <div class="empty-mark">${icon('check')}</div>
       <h3>No findings were recorded</h3>
       <p>Check that the page loaded and that axe-core ran. Absence of automated findings is not proof of accessibility; use the manual review tab.</p>
@@ -1924,6 +2093,9 @@ function findingRow(finding) {
   const page = finding.page;
   const selected = state.selected.has(finding.id);
   const fixesReady = auditFixesReady();
+  const hasSource = Boolean(state.detail?.audit?.source_root);
+  const solutionOpen = state.solutionDraft === finding.id;
+  const solution = finding.manualSolution;
   const search = `${finding.title} ${finding.rule_id} ${(finding.wcag || []).join(' ')} ${page?.route || ''} ${finding.severity} ${finding.layer}`.toLowerCase();
   const wcag = (finding.wcag || []).slice(0, 3).map((sc) => `<span class="chip wcag">WCAG ${esc(sc)}</span>`).join('');
   return `<article class="finding-row" data-severity="${esc(finding.severity)}" data-layer="${esc(finding.layer)}" data-device="${esc(page?.viewport || 'desktop')}" data-search="${esc(search)}" data-finding-row="${esc(finding.id)}">
@@ -1935,7 +2107,7 @@ function findingRow(finding) {
         ${severityBadge(finding.severity)}
         <h3>${esc(finding.title)}</h3>
         <span class="rule">${esc(finding.rule_id)}</span>
-        ${findingFixBadge(finding.fixStatus)}
+        ${findingWorkflowBadge(finding)}
       </div>
       <div class="finding-meta">
         <span class="page" title="${esc(page?.url || '')}">${esc(page?.route || page?.url || 'page')}</span>
@@ -1949,8 +2121,20 @@ function findingRow(finding) {
     </div>
     <div class="finding-actions">
       <button class="btn small" type="button" data-action="view-finding" data-id="${esc(finding.id)}">Evidence</button>
-      <button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}" ${fixesReady ? '' : 'disabled'} title="${fixesReady ? 'Draft a fix for this finding with the agent' : 'Wait for the audit scan to finish'}">Agent fix</button>
+      <button class="btn small" type="button" data-action="open-solution" data-id="${esc(finding.id)}">${solution?.status === 'solved' ? 'Edit solution' : 'Enter solution'}</button>
+      <button class="btn small accent" type="button" data-action="agent-one" data-id="${esc(finding.id)}" ${fixesReady && hasSource ? '' : 'disabled'} title="${!hasSource ? 'Manual solution is available; upload source to patch code with DAXA' : (fixesReady ? 'Draft a fix for this finding with DAXA' : 'Wait for the audit scan to finish')}">Agent fix</button>
+      ${(finding.fixStatus || solution) ? `<button class="btn small" type="button" data-action="show-before-after">Before &amp; after</button>` : ''}
     </div>
+    ${solution?.status === 'solved' && !solutionOpen ? `<div class="manual-solution-note"><strong>Manual solution</strong><span>${esc(solution.solution)}</span></div>` : ''}
+    ${solutionOpen ? `<div class="solution-editor">
+      <label for="solution-${esc(finding.id)}">Manual solution for “${esc(finding.title)}”</label>
+      <textarea class="input" id="solution-${esc(finding.id)}" rows="3" data-solution-input="${esc(finding.id)}" placeholder="Describe the change made, or the evidence showing this finding is resolved.">${esc(state.solutionText || solution?.solution || '')}</textarea>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn accent small" type="button" data-action="save-solution" data-id="${esc(finding.id)}">Save solution &amp; mark solved</button>
+        ${solution ? `<button class="btn small danger" type="button" data-action="clear-solution" data-id="${esc(finding.id)}">Clear solution</button>` : ''}
+        <button class="btn small ghost" type="button" data-action="close-solution">Cancel</button>
+      </div>
+    </div>` : ''}
   </article>`;
 }
 
@@ -2274,7 +2458,6 @@ function renderAgentTab(detail) {
   const proposals = detail.proposals || [];
   return `<section aria-labelledby="agent-heading">
     <h2 class="sr-only" id="agent-heading">Agent workspace</h2>
-    <wcga-agent-chat audit-id="${esc(audit.id)}" mode="${esc(config.mode === 'llm' ? 'llm' : 'local')}"></wcga-agent-chat>
     <div class="agent-proposals">
       <div class="agent-proposals-head">
         <div>
@@ -2297,7 +2480,11 @@ function proposalReviewClient(proposal) {
   const reasons = [];
   const low = patches.filter((patch) => String(patch.confidence || '').toLowerCase() !== 'high');
   if (low.length) reasons.push(`${low.length} patch${low.length === 1 ? ' is' : 'es are'} medium or low confidence.`);
-  const patched = new Set(patches.map((patch) => patch.findingId).filter(Boolean));
+  const patched = new Set();
+  for (const patch of patches) {
+    if (patch.findingId) patched.add(patch.findingId);
+    for (const findingId of patch.coversFindingIds || []) patched.add(findingId);
+  }
   const uncovered = targets.filter((target) => target.findingId && !patched.has(target.findingId));
   if (uncovered.length) reasons.push(`${uncovered.length} targeted finding${uncovered.length === 1 ? ' has' : 's have'} no source patch.`);
   return { required: reasons.length > 0, reasons };
@@ -2313,6 +2500,8 @@ function proposalCard(proposal, detail = null) {
   const canReject = status === 'draft';
   const canAssign = status === 'draft' && !proposal.patches?.length && hasSource;
   const canAccept = status === 'draft' && !proposal.patches?.length;
+  const reauditId = proposal.audit_id || audit?.id || state.detail?.audit?.id || '';
+  const canReaudit = ['applied', 'verified', 'needs-review'].includes(status) && Boolean(reauditId);
   const targetGroups = [];
   const seenTargets = new Set();
   for (const target of proposal.targets || []) {
@@ -2348,7 +2537,7 @@ function proposalCard(proposal, detail = null) {
           <span data-icon="code"></span>
           <span class="file">${esc(patch.file)}</span>
           <span class="muted">${esc(truncate(patch.explanation, 100))}</span>
-          <span class="conf">${esc(patch.confidence || 'medium')} confidence</span>
+          <span class="conf">${esc(patch.confidence || 'medium')} confidence · before/after</span>
         </summary>
         <div class="patch-body">
           <div class="diff">
@@ -2365,6 +2554,12 @@ function proposalCard(proposal, detail = null) {
         ${snippet.warning ? `<p class="tiny muted" style="margin:7px 0 0">${esc(snippet.warning)}</p>` : ''}
       </div>`).join('')}</div>` : ''}
       ${verification ? renderVerification(verification, proposal) : ''}
+      ${proposal.apply?.changeSet ? `<div class="change-set-note">
+        <strong>Local before/after copy</strong>
+        <code>${esc(proposal.apply.changeSet.folder)}</code>
+        <span class="muted">${plural(proposal.apply.changeSet.filesChanged?.length || 0, 'changed file')} · reviewed/ = before · updated/ = after · manifest.json</span>
+      </div>` : ''}
+      ${proposal.apply?.snapshotError ? `<div class="warning-box">${icon('alert')}<div><strong>Review folder was not created.</strong> ${esc(proposal.apply.snapshotError)}</div></div>` : ''}
     </div>
     <div class="proposal-actions">
       ${canApply ? `<button class="btn accent" type="button" data-action="apply-proposal" data-id="${esc(proposal.id)}" data-review="${review.required ? '1' : '0'}">${review.required ? 'Review &amp; apply' : 'Apply &amp; re-scan'} ${icon('play')}</button>` : ''}
@@ -2375,6 +2570,7 @@ function proposalCard(proposal, detail = null) {
       ${status === 'applied' && !proposal.verification_audit_id ? `<a class="btn" href="#/new">New audit after deploying</a>` : ''}
       ${status === 'verified' && proposal.verification_audit_id ? `<a class="btn" href="#/audit/${esc(proposal.verification_audit_id)}">Open verification audit</a>` : ''}
       ${status === 'needs-review' && proposal.verification_audit_id ? `<a class="btn" href="#/audit/${esc(proposal.verification_audit_id)}">Review verification audit</a>` : ''}
+      ${canReaudit ? `<button class="btn ${status === 'needs-review' ? 'accent' : ''}" type="button" data-action="reaudit-project" data-id="${esc(reauditId)}" ${state.busy ? 'disabled' : ''}>${status === 'needs-review' ? 'Full re-audit for manual review' : 'Run full re-audit'}</button>` : ''}
     </div>
   </article>`;
 }
@@ -3202,6 +3398,16 @@ function llmFallbackToast(warning, { patches = 0 } = {}) {
   return `API model unavailable: ${reason}. No source patch was drafted; guidance is ready.`;
 }
 
+async function refreshWorkflowView(auditId, { showProcess = null } = {}) {
+  if (showProcess !== null) state.showProcess = showProcess;
+  await loadAudit(auditId, { silent: true });
+  if (state.route.name === 'audit' && state.route.tab !== 'findings') {
+    navigate(`#/audit/${auditId}/findings`);
+  } else {
+    render();
+  }
+}
+
 async function applyAllFixes(button = null) {
   if (state.busy || !state.detail) return;
   const auditId = state.detail.audit.id;
@@ -3215,10 +3421,10 @@ async function applyAllFixes(button = null) {
       : 'Link a local source folder in Edit project before applying all fixes.', 'info', 9000);
     return;
   }
-  const ok = window.confirm('DAXA will draft every viable fix in one proposal. Patches with medium/low confidence or partial coverage will pause for review instead of being written automatically. Continue?');
+  const ok = window.confirm('Global fix will draft every viable automated finding in one proposal. Low/medium-confidence edits pause for your review; high-confidence edits are applied with backup, before/after copies and a verification scan. Continue?');
   if (!ok) return;
   state.busy = true;
-  setButtonBusy(button, true, 'Applying…');
+  setButtonBusy(button, true, 'Drafting…');
   try {
     const result = await api(`/api/audits/${encodeURIComponent(auditId)}/agent/fix-all`, {
       method: 'POST',
@@ -3234,16 +3440,19 @@ async function applyAllFixes(button = null) {
       } else {
         toast(base, 'success', 7000);
       }
+      await refreshWorkflowView(auditId, { showProcess: false });
     } else if (result.reviewRequired) {
       const fallbackNote = fallback ? ` API model unavailable — the local engine drafted this plan: ${llmFallbackReason(fallback)}.` : '';
-      toast(`Fix-all paused for review: ${(result.reviewReasons || []).join(' ')} Open Agent to review the proposal.${fallbackNote}`, fallback ? 'error' : 'info', 11000);
+      toast(`Global fix paused for review: ${(result.reviewReasons || []).join(' ')} Review the draft in Show process, then apply.${fallbackNote}`, fallback ? 'error' : 'info', 12000);
+      await refreshWorkflowView(auditId, { showProcess: true });
     } else if (fallback) {
       toast(llmFallbackToast(fallback, { patches: drafted?.patches?.length || 0 }), 'error', 11000);
+      await refreshWorkflowView(auditId, { showProcess: true });
     } else {
-      toast('No safe source patch was found. The plan is waiting for review in Agent.', 'info', 7000);
+      toast('No safe source patch was found. Guidance is ready in Show process.', 'info', 8000);
+      await refreshWorkflowView(auditId, { showProcess: true });
     }
-    await loadAudit(auditId, { silent: true });
-    navigate(`#/audit/${auditId}/agent`);
+    state.selected.clear();
   } catch (error) {
     toast(error.message, 'error', 8000);
   } finally {
@@ -3304,13 +3513,12 @@ async function draftFixes(ids, button = null) {
     } else {
       const hasSource = Boolean(state.detail?.audit?.source_root);
       toast(hasSource
-        ? 'Fix plan drafted with guidance only: no safe source patch was found. Review it in Agent.'
-        : 'Fix plan drafted with guidance only because this audit has no linked source. Review it in Agent.', 'info', 8000);
+        ? 'Fix plan drafted with guidance only: no safe source patch was found. Review it in Show process.'
+        : 'Fix plan drafted with guidance only because this audit has no linked source. Review it in Show process.', 'info', 8500);
     }
     state.selected.clear();
     closeDrawer();
-    await loadAudit(auditId, { silent: true });
-    navigate(`#/audit/${auditId}/agent`);
+    await refreshWorkflowView(auditId, { showProcess: true });
   } catch (error) {
     toast(error.message, 'error', 7000);
   } finally {
@@ -3326,18 +3534,18 @@ async function applyFix(proposalId, button) {
   const prefix = review.required
     ? `Review required: ${review.reasons.join(' ')}\n\nApply this proposal anyway?`
     : 'Apply this source patch?';
-  const ok = window.confirm(`${prefix} The tool will back up every touched file before writing, then re-scan the local target to verify the change.`);
+  const ok = window.confirm(`${prefix} The tool will back up every touched file, save before/after copies in the project folder, then re-scan the local target to verify the change.`);
   if (!ok) return;
   state.busy = true;
   setButtonBusy(button, true, 'Applying…');
   try {
+    const auditId = state.detail.audit.id;
     const result = await api(`/api/proposals/${encodeURIComponent(proposalId)}/apply`, {
       method: 'POST',
       body: JSON.stringify(review.required ? { acknowledgeReview: true } : {}),
     });
-    toast(result.verificationAuditId ? 'Patch applied. A verification scan is starting.' : 'Patch applied. Deploy it, then run a new audit.', 'success', 6500);
-    await loadAudit(state.detail.audit.id, { silent: true });
-    navigate(`#/audit/${state.detail.audit.id}/agent`);
+    toast(result.verificationAuditId ? 'Patch applied with before/after copies. A verification scan is starting.' : 'Patch applied with before/after copies.', 'success', 7000);
+    await refreshWorkflowView(auditId, { showProcess: false });
   } catch (error) {
     toast(error.message, 'error', 8000);
   } finally {
@@ -3354,8 +3562,7 @@ async function rejectFix(proposalId, button) {
   try {
     await api(`/api/proposals/${encodeURIComponent(proposalId)}/reject`, { method: 'POST' });
     toast('Proposal rejected. No files changed.', 'success');
-    await loadAudit(state.detail.audit.id, { silent: true });
-    navigate(`#/audit/${state.detail.audit.id}/agent`);
+    await refreshWorkflowView(state.detail.audit.id, { showProcess: true });
   } catch (error) {
     toast(error.message, 'error');
   } finally {
@@ -3393,8 +3600,7 @@ async function assignFix(proposalId, button) {
     } else {
       toast('DAXA reviewed the findings and found no safe source patch. Guidance is ready for review.', 'info', 8000);
     }
-    await loadAudit(state.detail.audit.id, { silent: true });
-    navigate(`#/audit/${state.detail.audit.id}/agent`);
+    await refreshWorkflowView(state.detail.audit.id, { showProcess: true });
   } catch (error) {
     toast(error.message, 'error', 8000);
   } finally {
@@ -3411,8 +3617,7 @@ async function acceptFix(proposalId, button) {
   try {
     await api(`/api/proposals/${encodeURIComponent(proposalId)}/accept`, { method: 'POST' });
     toast('Guidance accepted. No source files were changed.', 'success');
-    await loadAudit(state.detail.audit.id, { silent: true });
-    navigate(`#/audit/${state.detail.audit.id}/agent`);
+    await refreshWorkflowView(state.detail.audit.id, { showProcess: true });
   } catch (error) {
     toast(error.message, 'error');
   } finally {
@@ -4062,11 +4267,133 @@ async function reauditProject(id, button) {
     state.detail = null;
     state.live = null;
     state.selected.clear();
-    toast('Re-audit started with the same source and standard.', 'success', 4500);
+    toast(
+      result.source === 'verification'
+        ? 'Full re-audit started from the patched source as a separate run. Review the changes and manual-review items there.'
+        : 'Re-audit started with the same source and standard.',
+      'success',
+      6000,
+    );
     navigate(`#/audit/${result.auditId}`);
   } catch (error) {
     toast(error.message, 'error', 8000);
   } finally {
+    setButtonBusy(button, false);
+  }
+}
+
+async function saveSolution(findingId, button) {
+  if (state.busy || !state.detail) return;
+  const textarea = document.querySelector(`[data-solution-input="${CSS.escape(findingId)}"]`);
+  const solution = String(textarea?.value || state.solutionText || '').trim();
+  if (!solution) {
+    toast('Describe the manual solution or evidence before saving.', 'error', 7000);
+    textarea?.focus();
+    return;
+  }
+  state.busy = true;
+  setButtonBusy(button, true, 'Saving…');
+  try {
+    const auditId = state.detail.audit.id;
+    await api(`/api/audits/${encodeURIComponent(auditId)}/findings/${encodeURIComponent(findingId)}/solution`, {
+      method: 'POST',
+      body: JSON.stringify({ solution, status: 'solved' }),
+    });
+    state.solutionDraft = null;
+    state.solutionText = '';
+    toast('Manual solution saved. Finding marked solved.', 'success', 6000);
+    await refreshWorkflowView(auditId);
+  } catch (error) {
+    toast(error.message, 'error', 8000);
+  } finally {
+    state.busy = false;
+    setButtonBusy(button, false);
+  }
+}
+
+async function clearSolution(findingId, button) {
+  if (state.busy || !state.detail) return;
+  if (!window.confirm('Clear this manual solution and reopen the finding?')) return;
+  state.busy = true;
+  setButtonBusy(button, true, 'Clearing…');
+  try {
+    const auditId = state.detail.audit.id;
+    await api(`/api/audits/${encodeURIComponent(auditId)}/findings/${encodeURIComponent(findingId)}/solution`, { method: 'DELETE' });
+    state.solutionDraft = null;
+    state.solutionText = '';
+    toast('Manual solution cleared.', 'success');
+    await refreshWorkflowView(auditId);
+  } catch (error) {
+    toast(error.message, 'error', 8000);
+  } finally {
+    state.busy = false;
+    setButtonBusy(button, false);
+  }
+}
+
+async function markSolved(button) {
+  if (state.busy || !state.detail) return;
+  state.busy = true;
+  setButtonBusy(button, true, 'Saving…');
+  try {
+    const auditId = state.detail.audit.id;
+    await api(`/api/audits/${encodeURIComponent(auditId)}/outcome`, { method: 'POST', body: JSON.stringify({ note: '' }) });
+    state.showProcess = false;
+    toast('Audit workflow marked as solved. All details remain available through Show process.', 'success', 7000);
+    await refreshWorkflowView(auditId, { showProcess: false });
+  } catch (error) {
+    toast(error.message, 'error', 8000);
+  } finally {
+    state.busy = false;
+    setButtonBusy(button, false);
+  }
+}
+
+async function reopenAudit(button) {
+  if (state.busy || !state.detail) return;
+  state.busy = true;
+  setButtonBusy(button, true, 'Reopening…');
+  try {
+    const auditId = state.detail.audit.id;
+    await api(`/api/audits/${encodeURIComponent(auditId)}/outcome`, { method: 'DELETE' });
+    state.showProcess = true;
+    toast('Workflow reopened. Findings and unfinished items are visible again.', 'success');
+    await refreshWorkflowView(auditId, { showProcess: true });
+  } catch (error) {
+    toast(error.message, 'error', 8000);
+  } finally {
+    state.busy = false;
+    setButtonBusy(button, false);
+  }
+}
+
+async function reverseChanges(button) {
+  if (state.busy || !state.detail) return;
+  const auditId = state.detail.audit.id;
+  const active = activeChangeProposals(state.detail).slice().sort((a, b) => (
+    (a.apply?.appliedAt || a.created_at || 0) - (b.apply?.appliedAt || b.created_at || 0)
+  ));
+  if (!active.length) {
+    toast('There are no applied source changes to reverse.', 'info');
+    return;
+  }
+  const ok = window.confirm('Reverse all applied source changes for this project and restore the source from the saved backups? The before/after review folders and backups stay on disk.');
+  if (!ok) return;
+  state.busy = true;
+  setButtonBusy(button, true, 'Reversing…');
+  try {
+    const result = await api(`/api/audits/${encodeURIComponent(auditId)}/agent/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ proposalId: active[0].id }),
+    });
+    const restored = result.restored?.length || 0;
+    state.showProcess = false;
+    toast(`Reversed ${plural(result.rolledBack?.length || 0, 'change step')}; restored ${plural(restored, 'file')}.`, 'success', 7000);
+    await refreshWorkflowView(auditId, { showProcess: false });
+  } catch (error) {
+    toast(error.message, 'error', 9000);
+  } finally {
+    state.busy = false;
     setButtonBusy(button, false);
   }
 }
@@ -4551,6 +4878,65 @@ document.addEventListener('click', async (event) => {
     await deleteAudit(actionEl.dataset.id);
     return;
   }
+  if (action === 'toggle-process') {
+    state.showProcess = !state.showProcess;
+    render();
+    return;
+  }
+  if (action === 'show-before-after') {
+    state.showProcess = true;
+    render();
+    setTimeout(() => {
+      const panel = document.querySelector('.process-panel');
+      if (panel) {
+        panel.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth', block: 'start' });
+        panel.querySelector('.patch summary')?.focus?.();
+      }
+    }, 30);
+    return;
+  }
+  if (action === 'open-solution') {
+    const finding = state.detail?.findings?.find((item) => item.id === actionEl.dataset.id);
+    state.solutionDraft = actionEl.dataset.id || null;
+    state.solutionText = finding?.manualSolution?.solution || '';
+    render();
+    setTimeout(() => document.querySelector(`[data-solution-input="${CSS.escape(actionEl.dataset.id || '')}"]`)?.focus(), 50);
+    return;
+  }
+  if (action === 'close-solution') {
+    state.solutionDraft = null;
+    state.solutionText = '';
+    render();
+    return;
+  }
+  if (action === 'save-solution') {
+    await saveSolution(actionEl.dataset.id, actionEl);
+    return;
+  }
+  if (action === 'clear-solution') {
+    await clearSolution(actionEl.dataset.id, actionEl);
+    return;
+  }
+  if (action === 'mark-solved') {
+    await markSolved(actionEl);
+    return;
+  }
+  if (action === 'reopen-audit') {
+    await reopenAudit(actionEl);
+    return;
+  }
+  if (action === 'reverse-changes') {
+    await reverseChanges(actionEl);
+    return;
+  }
+  if (action === 'toggle-daxa') {
+    state.daxaOpen = !state.daxaOpen;
+    syncDaxaDock();
+    if (state.daxaOpen) {
+      setTimeout(() => document.querySelector('#daxa-mount .wcga-chat-input')?.focus(), 80);
+    }
+    return;
+  }
   if (action === 'view-finding') {
     openFinding(actionEl.dataset.id);
     return;
@@ -4802,6 +5188,10 @@ document.addEventListener('change', async (event) => {
 
 document.addEventListener('input', (event) => {
   const el = event.target;
+  if (el.matches?.('[data-solution-input]')) {
+    state.solutionText = el.value;
+    return;
+  }
   if (el.id === 'contrast-fg' || el.id === 'contrast-bg') {
     updateContrastTool();
     return;
@@ -4982,6 +5372,9 @@ window.addEventListener('hashchange', () => {
     state.currentAuditId = null;
     state.detail = null;
     state.live = null;
+    state.showProcess = false;
+    state.solutionDraft = null;
+    state.solutionText = '';
   } else if (next.id !== state.currentAuditId) {
     stopAuditPolling();
     state.currentAuditId = next.id;
@@ -4990,6 +5383,11 @@ window.addEventListener('hashchange', () => {
     state.auditError = null;
     state.selected.clear();
     state.agentChat = [];
+    state.showProcess = Boolean(next.legacyProcess);
+    state.solutionDraft = null;
+    state.solutionText = '';
+  } else if (next.legacyProcess) {
+    state.showProcess = true;
   }
   if (next.name === 'audit') {
     render();

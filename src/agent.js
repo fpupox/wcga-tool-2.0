@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  appendEvent, createAuditRecord, createProposal, deleteProposal, getAudit, getFindings,
+  appendEvent, clearAuditOutcome, createAuditRecord, createProposal, deleteProposal, getAudit, getFindings,
   getPages, getProposal, getProposals, getSetting, listAudits, setSetting, updateProposal,
 } from './db.js';
 import { BACKUP_DIR } from './config.js';
@@ -11,7 +11,7 @@ import { applyPatches, buildLocalProposal, collectSourceFiles } from './fix-engi
 import { getRecipe } from './recipes.js';
 import { searchAda } from './ada-standards.js';
 import { buildSkillPrompt, listAgentSkills, normalizeSkillIds } from './agent-skills.js';
-import { getProjectData, projectKeyForAudit } from './project-store.js';
+import { createChangeSetSnapshot, getProjectData, projectKeyForAudit, rootAuditFor } from './project-store.js';
 import { isFreeOpenRouterModel, isOpenRouterUrl, requestChatCompletion } from './llm-http.js';
 import { buildSourceContext } from './source-excerpts.js';
 import { isPathInside, truncate, uid } from './util.js';
@@ -39,6 +39,8 @@ Rules:
 7. Alt text, labels and error copy must be proposed with a warning that a human must confirm the meaning.
 8. Do not claim that a fix is verified. Verification is performed by re-scanning the rendered page.
 9. Accessibility is about disabled people, not just passing rules. Explain the user impact.
+10. Ground every recommendation in the requested standard plus WCAG 2.2 AA, W3C WAI techniques, ADA Title II web accessibility requirements and Section 508 (WCAG 2.0 AA). Never invent a criterion, quote a guideline from memory without checking the supplied audit/ADA references, or claim a page is compliant.
+11. Prefer deterministic, testable source changes over cosmetic overrides. If a source edit could be partial (for example opacity-only contrast tweaks), make the complete compliant change or leave it to the local deterministic engine and a human reviewer.
 
 Return only JSON matching this shape:
 {
@@ -285,7 +287,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
   const config = getAgentConfig({ includeSecret: true });
   const fileMap = new Map(sourceFiles.map((f) => [f.rel, f]));
   const findingIds = new Set(selected.map((f) => f.id));
-  const patches = [];
+  const apiPatches = [];
   const warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : [])];
 
   for (const raw of Array.isArray(parsed.patches) ? parsed.patches.slice(0, 24) : []) {
@@ -302,6 +304,10 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
       warnings.push(`Dropped an empty patch for ${raw.file}.`);
       continue;
     }
+    if (raw.search === raw.replace) {
+      warnings.push(`Dropped a no-op patch for ${raw.file}.`);
+      continue;
+    }
     const count = countOccurrences(file.content, raw.search);
     if (count !== 1) {
       warnings.push(`Dropped an ambiguous patch for ${raw.file} (target text appears ${count > 2 ? 'more than twice' : `${count} time${count === 1 ? '' : 's'}`}).`);
@@ -311,7 +317,7 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
       warnings.push(`Dropped a patch that did not reference a selected finding (${raw.file}).`);
       continue;
     }
-    patches.push({
+    apiPatches.push({
       id: uid('patch'),
       findingId: raw.findingId,
       ruleId: selected.find((f) => f.id === raw.findingId)?.rule_id || 'unknown',
@@ -326,48 +332,76 @@ async function buildLlmProposal({ audit, findings, pages, selected, sourceRoot, 
     });
   }
 
-  // The API model may decline a finding, return invalid searches that are
-  // dropped above, or use a smaller free model. When source is linked, add
-  // deterministic local patches only for findings the validated API patches
-  // did not cover, so Assign still yields reviewable source edits.
-  const coveredFindingIds = new Set(patches.map((patch) => patch.findingId));
-  if (sourceRoot && coveredFindingIds.size < selected.length) {
+  // Deterministic local patches are the authority for known rules (for example
+  // a shared contrast token or redundant alt markup). Free API models can
+  // propose syntactically valid but incomplete edits (such as raising opacity
+  // only to .8), so prefer the validated local edit for those findings and
+  // use the model patches only where the local engine has no deterministic fix.
+  let localPatches = [];
+  let localProposal = null;
+  if (sourceRoot) {
     try {
-      const local = buildLocalProposal({
+      localProposal = buildLocalProposal({
         audit,
         findings,
         pages,
         selectedFindingIds: selected.map((finding) => finding.id),
         sourceRoot,
       });
-      const existingKeys = new Set(patches.map((patch) => `${patch.file}|${patch.search}|${patch.replace}`));
-      let added = 0;
-      for (const patch of local.patches || []) {
-        if (coveredFindingIds.has(patch.findingId)) continue;
-        const key = `${patch.file}|${patch.search}|${patch.replace}`;
-        if (existingKeys.has(key)) continue;
-        existingKeys.add(key);
-        patches.push(patch);
-        coveredFindingIds.add(patch.findingId);
-        added += 1;
-      }
-      if (added) {
-        warnings.push(`Local deterministic fix engine added ${added} patch${added === 1 ? '' : 'es'} for finding${added === 1 ? '' : 's'} the API model did not safely patch. Review confidence and warnings.`);
-      }
+      localPatches = localProposal.patches || [];
+      if (localProposal.warnings?.length) warnings.push(...localProposal.warnings);
     } catch (error) {
-      warnings.push(`Local deterministic supplement unavailable: ${truncate(error?.message || String(error), 200)}`);
+      warnings.push(`Local deterministic source checks unavailable: ${truncate(error?.message || String(error), 200)}`);
     }
   }
+  const localCoveredIds = new Set();
+  for (const patch of localPatches) {
+    if (patch.findingId) localCoveredIds.add(patch.findingId);
+    for (const findingId of patch.coversFindingIds || []) localCoveredIds.add(findingId);
+  }
+  const droppedForLocal = apiPatches.filter((patch) => localCoveredIds.has(patch.findingId)).length;
+  if (droppedForLocal) {
+    warnings.push(`Replaced ${droppedForLocal} API model patch${droppedForLocal === 1 ? '' : 'es'} with deterministic local fix${droppedForLocal === 1 ? '' : 'es'} for the same findings so the applied edit cannot be partial.`);
+  }
+  const patches = [];
+  const existingByKey = new Map();
+  const coveredFindingIds = new Set();
+  const addPatch = (patch) => {
+    const ids = [patch.findingId, ...(patch.coversFindingIds || [])].filter(Boolean);
+    const key = `${patch.file}|${patch.search}|${patch.replace}`;
+    const existing = existingByKey.get(key);
+    if (existing) {
+      existing.coversFindingIds = [...new Set([...(existing.coversFindingIds || []), ...ids])];
+      for (const findingId of ids) coveredFindingIds.add(findingId);
+      return false;
+    }
+    const next = { ...patch, findingId: patch.findingId || ids[0] || null, coversFindingIds: [...new Set(ids)] };
+    existingByKey.set(key, next);
+    patches.push(next);
+    for (const findingId of ids) coveredFindingIds.add(findingId);
+    return true;
+  };
+  for (const patch of localPatches) addPatch(patch);
+  for (const patch of apiPatches) {
+    if (localCoveredIds.has(patch.findingId)) continue;
+    addPatch(patch);
+  }
+  const addedLocal = localPatches.length;
+  if (addedLocal && droppedForLocal === 0 && localPatches.some((patch) => !apiPatches.some((api) => api.findingId === patch.findingId))) {
+    warnings.push(`Local deterministic fix engine contributed ${addedLocal} verified patch${addedLocal === 1 ? '' : 'es'} alongside the API model. Review confidence and warnings.`);
+  }
 
-  const snippets = (Array.isArray(parsed.snippets) ? parsed.snippets.slice(0, 20) : []).map((raw) => ({
-    findingId: raw.findingId,
-    title: String(raw.title || 'Remediation guidance'),
-    summary: String(raw.summary || ''),
-    code: raw.code ? String(raw.code) : null,
-    warning: String(raw.warning || ''),
-  }));
+  const snippets = (Array.isArray(parsed.snippets) ? parsed.snippets.slice(0, 20) : [])
+    .map((raw) => ({
+      findingId: raw.findingId,
+      title: String(raw.title || 'Remediation guidance'),
+      summary: String(raw.summary || ''),
+      code: raw.code ? String(raw.code) : null,
+      warning: String(raw.warning || ''),
+    }))
+    .filter((snippet) => !snippet.findingId || !coveredFindingIds.has(snippet.findingId));
 
-  const patchedFindingIds = new Set(patches.map((p) => p.findingId));
+  const patchedFindingIds = new Set(coveredFindingIds);
   for (const finding of selected) {
     if (patchedFindingIds.has(finding.id)) continue;
     if (snippets.some((s) => s.findingId === finding.id)) continue;
@@ -492,15 +526,21 @@ export function proposalReview(proposal) {
   if (lowConfidence.length) {
     reasons.push(`${lowConfidence.length} patch${lowConfidence.length === 1 ? ' is' : 'es are'} medium or low confidence.`);
   }
-  const patchedFindings = new Set(patches.map((patch) => patch.findingId).filter(Boolean));
+  const patchedFindings = new Set();
+  for (const patch of patches) {
+    if (patch.findingId) patchedFindings.add(patch.findingId);
+    for (const findingId of patch.coversFindingIds || []) patchedFindings.add(findingId);
+  }
   const uncovered = targets.filter((target) => target.findingId && !patchedFindings.has(target.findingId));
   if (uncovered.length) {
     reasons.push(`${uncovered.length} targeted finding${uncovered.length === 1 ? ' has' : 's have'} no source patch.`);
   }
   const patchCounts = new Map();
   for (const patch of patches) {
-    if (!patch.findingId) continue;
-    patchCounts.set(patch.findingId, (patchCounts.get(patch.findingId) || 0) + 1);
+    const findingIds = [...new Set([patch.findingId, ...(patch.coversFindingIds || [])].filter(Boolean))];
+    for (const findingId of findingIds) {
+      patchCounts.set(findingId, (patchCounts.get(findingId) || 0) + (Number(patch.coversNodes) || 1));
+    }
   }
   const partial = targets.filter((target) => (
     target.findingId
@@ -532,11 +572,25 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
     error.reasons = review.reasons;
     throw error;
   }
-  const audit = getAudit(proposal.audit_id);
-  if (!audit) throw new Error('Audit not found.');
+  const requestedAudit = getAudit(proposal.audit_id);
+  if (!requestedAudit) throw new Error('Audit not found.');
+  // Verification audits share their source with the original run. Attach the
+  // patch and the new verification scan to the root audit so repeated fixes do
+  // not build a nested "verification · verification" chain.
+  const audit = rootAuditFor(requestedAudit) || requestedAudit;
   if (!audit.source_root) throw new Error('Link a local source folder before applying fixes.');
 
   const result = applyPatches(audit.source_root, proposal.patches, proposal.id);
+  let changeSet = null;
+  let snapshotError = null;
+  try {
+    changeSet = createChangeSetSnapshot({ audit, proposal, result });
+  } catch (error) {
+    // The source patch and its rollback backups are already safe; report a
+    // snapshot failure instead of pretending the review folder exists.
+    snapshotError = truncate(error?.message || String(error), 300);
+    appendEvent(audit.id, `Source patched, but the local before/after review folder could not be created: ${snapshotError}`, 'warn');
+  }
   const applyRecord = {
     ...result,
     appliedAt: Date.now(),
@@ -545,6 +599,8 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
     auditId: audit.id,
     projectKey: projectKeyForAudit(audit),
     scope: 'project',
+    changeSet,
+    snapshotError,
     review: {
       required: review.required,
       acknowledged: review.required ? acknowledgeReview : false,
@@ -552,7 +608,9 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
     },
   };
   updateProposal(proposal.id, { status: 'applied', apply: applyRecord });
-  appendEvent(audit.id, `Applied ${proposal.patches.length} patch(es) to ${result.files.length} source file(s).`, 'info');
+  clearAuditOutcome(audit.id);
+  if (requestedAudit.id !== audit.id) clearAuditOutcome(requestedAudit.id);
+  appendEvent(audit.id, `Applied ${proposal.patches.length} patch(es) to ${result.files.length} source file(s).${changeSet ? ` Review folder: ${changeSet.folder}` : ''}`, 'info');
 
   const verificationSource = verificationSourceFor(audit);
   if (verificationSource) {
@@ -817,6 +875,8 @@ function changeSummary(proposal, step) {
     sourceRoot: apply.sourceRoot || null,
     files: apply.files || [],
     backupCount: apply.backups?.length || 0,
+    changeSet: apply.changeSet || null,
+    snapshotError: apply.snapshotError || null,
     rolledBackAt: apply.rolledBackAt || null,
     canRollback: proposal.status !== 'verifying' && proposal.status !== 'rolled-back' && Boolean(apply.backups?.length),
     warnings: proposal.warnings || [],
@@ -994,6 +1054,8 @@ export async function rollbackProposal({ auditId, proposalId } = {}) {
       apply: { ...(step.apply || {}), rolledBackAt, rolledBackBy: proposalId },
     });
   }
+  clearAuditOutcome(auditId);
+  clearAuditOutcome(rootAuditFor(audit)?.id || auditId);
   appendEvent(auditId, `Rolled back ${toRollback.length} change step(s); restored ${restored.size} file(s).`, 'warn');
   return {
     rolledBack: toRollback.map((step) => step.id),

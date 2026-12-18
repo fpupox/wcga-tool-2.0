@@ -1,4 +1,6 @@
-import { getAudit, getFindings, getManualChecks, getPages, getProposals } from './db.js';
+import {
+  getAudit, getAuditOutcome, getFindingSolutions, getFindings, getManualChecks, getPages, getProposals,
+} from './db.js';
 import { getAgentConfig } from './agent.js';
 import { getRecipe } from './recipes.js';
 import { getProfile, getProfileRequirements } from './profiles.js';
@@ -13,6 +15,8 @@ export function buildAuditDetail(auditId) {
   const rawFindings = getFindings(auditId);
   const proposals = getProposals(auditId);
   const savedChecks = getManualChecks(auditId);
+  const solutions = getFindingSolutions(auditId);
+  const outcome = getAuditOutcome(auditId);
   const pageById = new Map(pages.map((p) => [p.id, p]));
   const summary = audit.summary || {};
   const profile = getProfile(audit.profile, audit.standard);
@@ -23,10 +27,12 @@ export function buildAuditDetail(auditId) {
     const rank = fixRank[proposal.status] || 0;
     if (!rank) continue;
     for (const patch of proposal.patches || []) {
-      if (!patch.findingId) continue;
-      const current = fixByFinding.get(patch.findingId);
-      if (!current || rank > current.rank) {
-        fixByFinding.set(patch.findingId, { rank, status: proposal.status, proposalId: proposal.id });
+      const findingIds = [...new Set([patch.findingId, ...(patch.coversFindingIds || [])].filter(Boolean))];
+      for (const findingId of findingIds) {
+        const current = fixByFinding.get(findingId);
+        if (!current || rank > current.rank) {
+          fixByFinding.set(findingId, { rank, status: proposal.status, proposalId: proposal.id });
+        }
       }
     }
   }
@@ -35,8 +41,18 @@ export function buildAuditDetail(auditId) {
     const page = pageById.get(finding.page_id) || null;
     const recipe = getRecipe(finding.rule_id, finding);
     const fix = fixByFinding.get(finding.id) || null;
+    const solution = solutions.get(finding.id) || null;
+    const manuallySolved = solution?.status === 'solved';
+    const verified = fix?.status === 'verified';
     return {
       ...finding,
+      manualSolution: solution ? {
+        solution: solution.solution || '',
+        status: solution.status,
+        updatedAt: solution.updated_at,
+      } : null,
+      solved: verified || manuallySolved,
+      workflowStatus: verified ? 'fixed-verified' : manuallySolved ? 'manual-solved' : (fix?.status || 'open'),
       fixStatus: fix?.status || null,
       fixProposalId: fix?.proposalId || null,
       helpUrl: finding.help_url || recipe.learnMore || '',
@@ -73,6 +89,18 @@ export function buildAuditDetail(auditId) {
     })),
     findings,
     proposals,
+    workflow: {
+      total: findings.length,
+      solved: findings.filter((finding) => finding.solved).length,
+      remaining: findings.filter((finding) => !finding.solved).length,
+      allResolved: findings.length > 0 && findings.every((finding) => finding.solved),
+      completed: Boolean(outcome?.solved_at),
+      outcome: outcome ? {
+        solvedAt: outcome.solved_at,
+        updatedAt: outcome.updated_at,
+        note: outcome.note || '',
+      } : null,
+    },
     manual,
     stats: {
       pages: summary.pageCount ?? new Set(pages.map((p) => p.url)).size,

@@ -13,7 +13,7 @@ function pageViewKey(page) {
 
 function findingViewKey(finding, pagesById) {
   const page = pagesById.get(finding.page_id);
-  return `${finding.rule_id}|${routeOf(page?.url)}|${page?.viewport || ''}`;
+  return `${finding.rule_id}|${finding.layer || ''}|${finding.severity || ''}|${routeOf(page?.url)}|${page?.viewport || ''}`;
 }
 
 /**
@@ -41,7 +41,19 @@ export function evaluateVerification(proposalId) {
   const afterPageById = new Map(afterPages.map((page) => [page.id, page]));
   const originalById = new Map(originalFindings.map((finding) => [finding.id, finding]));
 
-  const targets = Array.isArray(proposal.targets) ? proposal.targets : [];
+  const allTargets = Array.isArray(proposal.targets) ? proposal.targets : [];
+  // A proposal may include guidance-only targets alongside source patches
+  // (for example review-layer contrast hints that need a human decision).
+  // Verification proves the applied source edits, so only patched findings
+  // are required to disappear; guidance stays visible in the follow-up audit.
+  const patchedFindingIds = new Set();
+  for (const patch of proposal.patches || []) {
+    if (patch.findingId) patchedFindingIds.add(patch.findingId);
+    for (const findingId of patch.coversFindingIds || []) patchedFindingIds.add(findingId);
+  }
+  const targets = patchedFindingIds.size
+    ? allTargets.filter((target) => !target.findingId || patchedFindingIds.has(target.findingId))
+    : allTargets;
   const resolved = [];
   const remaining = [];
   const missingPageViews = [];
@@ -70,8 +82,17 @@ export function evaluateVerification(proposalId) {
     }
 
     const ruleId = beforeFinding?.rule_id || target.ruleId;
+    // The same rule can appear in both the confirmed axe layer (serious) and
+    // the heuristic review layer (review). Match the exact finding family so
+    // resolving the confirmed contrast failure is not mistaken for leaving a
+    // separate review-layer contrast hint behind.
     const afterFinding = afterFindings.find((finding) => (
-      finding.rule_id === ruleId && finding.page_id === afterPage.id
+      finding.rule_id === ruleId
+      && finding.page_id === afterPage.id
+      && (!beforeFinding || (
+        (finding.layer || '') === (beforeFinding.layer || '')
+        && (finding.severity || '') === (beforeFinding.severity || '')
+      ))
     ));
     if (afterFinding) remaining.push({ ...target, remainingNodes: afterFinding.nodes?.length || 0 });
     else resolved.push(target);

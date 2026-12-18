@@ -6,7 +6,8 @@ import {
   APP_VERSION, AUDIT_DATA_DIR, DATA_DIR, HOST, PORT, PUBLIC_DIR, ROOT,
 } from './config.js';
 import {
-  createAuditRecord, deleteAuditRecord, getAudit, getManualChecks, getProposal, getSetting, listAudits,
+  appendEvent, clearAuditOutcome, createAuditRecord, deleteAuditRecord, deleteFindingSolution, getAudit, getFindings,
+  getManualChecks, getProposal, getSetting, listAudits, markAuditSolved, saveFindingSolution,
   saveManualCheck, setSetting, updateAudit,
 } from './db.js';
 import { startAudit, auditStatusPayload, jobs } from './audit.js';
@@ -22,7 +23,7 @@ import {
 import { buildReportCsv, buildReportHtml, buildReportJson, buildReportPdf, reportFilename } from './report.js';
 import { authenticateRequest, authConfigured, authRequired, canAccessAudit } from './auth.js';
 import { deleteAuditFromCloud, scheduleAuditSync, startCloudSync } from './cloud-sync.js';
-import { getProjectData, getProjectFile, getProjectZip, getSourceZip, syncAllProjects, syncProjectForAudit } from './project-store.js';
+import { getProjectData, getProjectFile, getProjectZip, getSourceZip, rootAuditFor, syncAllProjects, syncProjectForAudit } from './project-store.js';
 import { failVerificationForAudit } from './verification.js';
 import { CRITERIA_BY_ID } from './wcag.js';
 import { AUDIT_PROFILES, getProfile, getRequirementById } from './profiles.js';
@@ -187,18 +188,28 @@ async function handleApi(req, res, url, pathname) {
 
   const reauditMatch = /^\/api\/audits\/([^/]+)\/reaudit$/.exec(pathname);
   if (reauditMatch && method === 'POST') {
-    const audit = getAudit(reauditMatch[1]);
-    if (!audit) { sendError(res, 404, 'Audit not found'); return; }
-    if (['queued', 'running'].includes(jobs.get(audit.id)?.status || audit.status)) {
+    const requestedAudit = getAudit(reauditMatch[1]);
+    if (!requestedAudit) { sendError(res, 404, 'Audit not found'); return; }
+    // A verification scan is tied to the source of its root audit. Re-auditing
+    // it creates a separate, normal full audit from the patched source instead
+    // of nesting another "verification" run.
+    const audit = rootAuditFor(requestedAudit) || requestedAudit;
+    const active = [requestedAudit, audit].find((item) => (
+      item && ['queued', 'running'].includes(jobs.get(item.id)?.status || item.status)
+    ));
+    if (active) {
       sendError(res, 409, 'Wait for the current audit to finish before re-auditing.'); return;
     }
     const options = audit.options || {};
+    const projectName = String(audit.projectName || deriveProjectName(audit.source_type, audit.source))
+      .replace(/(?:\s*·\s*verification)+$/i, '')
+      .trim();
     const body = {
       sourceType: audit.source_type,
       target: audit.source,
       standard: audit.standard,
       profile: audit.profile || getProfile(null, audit.standard).id,
-      projectName: audit.projectName || deriveProjectName(audit.source_type, audit.source),
+      projectName: projectName || deriveProjectName(audit.source_type, audit.source),
       maxPages: options.maxPages || 1,
       viewports: Array.isArray(options.viewports) && options.viewports.length ? options.viewports : ['desktop', 'tablet', 'mobile'],
       includeBestPractices: options.includeBestPractices !== false,
@@ -224,7 +235,12 @@ async function handleApi(req, res, url, pathname) {
     }
     const created = await createAuditFromRequest(body, audit.user_id || req.user?.id || null);
     startAudit(created);
-    sendJson(res, 201, { audit: { ...created, options: stripLargeOptions(created.options) }, auditId: created.id });
+    sendJson(res, 201, {
+      audit: { ...created, options: stripLargeOptions(created.options) },
+      auditId: created.id,
+      rootAuditId: audit.id,
+      source: requestedAudit.verificationOf ? 'verification' : 'full',
+    });
     return;
   }
 
@@ -372,6 +388,54 @@ async function handleApi(req, res, url, pathname) {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { sendError(res, 404, 'Source not found'); return; }
     const filename = `${slugify(audit.projectName || 'patched-source')}.html`;
     sendBuffer(res, 200, fs.readFileSync(file), 'text/html; charset=utf-8', filename);
+    return;
+  }
+
+  const findingSolutionMatch = /^\/api\/audits\/([^/]+)\/findings\/([^/]+)\/solution$/.exec(pathname);
+  if (findingSolutionMatch && (method === 'POST' || method === 'DELETE')) {
+    const audit = getAudit(findingSolutionMatch[1]);
+    if (!audit) { sendError(res, 404, 'Audit not found'); return; }
+    const finding = getFindings(audit.id).find((item) => item.id === findingSolutionMatch[2]);
+    if (!finding) { sendError(res, 404, 'Finding not found'); return; }
+    if (method === 'DELETE') {
+      deleteFindingSolution(audit.id, finding.id);
+      appendEvent(audit.id, `Cleared the manual solution for ${finding.rule_id}.`, 'info');
+    } else {
+      const body = await readJsonBody(req);
+      const solution = String(body.solution || '').trim().slice(0, 8000);
+      if (!solution) { sendError(res, 400, 'Describe the solution before saving it.'); return; }
+      const status = body.status === 'dismissed' ? 'dismissed' : 'solved';
+      saveFindingSolution({ auditId: audit.id, findingId: finding.id, userId: req.user?.id || null, solution, status });
+      appendEvent(audit.id, `Recorded a manual solution for ${finding.rule_id}.`, 'info');
+    }
+    const refreshed = buildAuditDetail(audit.id);
+    if (refreshed?.workflow?.completed && !refreshed.workflow.allResolved) clearAuditOutcome(audit.id);
+    const workflow = refreshed?.workflow || null;
+    scheduleAuditSync(audit.id);
+    sendJson(res, 200, { saved: method !== 'DELETE', findingId: finding.id, workflow });
+    return;
+  }
+
+  const outcomeMatch = /^\/api\/audits\/([^/]+)\/outcome$/.exec(pathname);
+  if (outcomeMatch && (method === 'POST' || method === 'DELETE')) {
+    const audit = getAudit(outcomeMatch[1]);
+    if (!audit) { sendError(res, 404, 'Audit not found'); return; }
+    if (method === 'DELETE') {
+      clearAuditOutcome(audit.id);
+      appendEvent(audit.id, 'Reopened the audit workflow.', 'info');
+    } else {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const detail = buildAuditDetail(audit.id);
+      if (!detail?.workflow?.allResolved) {
+        sendError(res, 409, 'Resolve every finding first: verify a fix or record a manual solution for each remaining finding.');
+        return;
+      }
+      markAuditSolved({ auditId: audit.id, userId: req.user?.id || null, note: String(body.note || '') });
+      appendEvent(audit.id, 'Marked every finding as resolved in the review workflow.', 'info');
+    }
+    const workflow = buildAuditDetail(audit.id)?.workflow || null;
+    scheduleAuditSync(audit.id);
+    sendJson(res, 200, { workflow });
     return;
   }
 

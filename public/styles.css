@@ -1456,3 +1456,95 @@ body.landing-mode .skip-link { color: var(--accent-dark); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- simple fix workflow ---------- */
+.workflow-card {
+  margin: 0 0 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(520px 180px at 4% -20%, rgba(47, 75, 255, .10), transparent 65%),
+    linear-gradient(180deg, #fffefb, var(--surface));
+  box-shadow: var(--shadow-sm);
+}
+.workflow-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; flex-wrap: wrap; }
+.workflow-head h2 { margin: 4px 0 7px; font-size: 22px; line-height: 1.18; letter-spacing: -.025em; }
+.workflow-head p { margin: 0; max-width: 76ch; color: var(--muted); font-size: 12.5px; }
+.kicker { display: inline-block; color: var(--accent); font: 700 10px/1.2 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.workflow-progress { min-width: 150px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: right; }
+.workflow-progress strong { display: block; font: 700 25px/1 var(--font-display); letter-spacing: -.03em; }
+.workflow-progress strong small { color: var(--muted); font-size: 13px; font-weight: 600; }
+.workflow-progress > span { display: block; margin-top: 4px; color: var(--muted); font-size: 10.5px; }
+.workflow-meter { height: 6px; margin-top: 9px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.workflow-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), #6f86ff); transition: width .25s ease; }
+.workflow-steps { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 18px 0 14px; padding: 0; }
+.workflow-steps li { display: flex; gap: 9px; align-items: flex-start; padding: 10px 11px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface) 86%, transparent); }
+.workflow-steps li > span { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-3); color: var(--muted); font: 700 10.5px/1 var(--font-mono); }
+.workflow-steps li.done > span { background: var(--success-soft); color: var(--success); }
+.workflow-steps strong { display: block; font-size: 11.5px; line-height: 1.3; }
+.workflow-steps small { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.workflow-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.warning-chip { border: 1px solid #f1d39b; background: var(--warning-soft); color: #7a4c0a; cursor: pointer; }
+.workflow-ready { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding: 13px 15px; border: 1px solid #bfe6d1; border-radius: 13px; background: var(--success-soft); }
+.workflow-ready strong { display: block; color: #145c37; font-size: 13px; }
+.workflow-ready span { color: #25664a; font-size: 11.5px; }
+.change-set-path { margin: 11px 2px 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.change-set-path code, .change-set-note code { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 5px; }
+.findings-head { margin-top: 6px; }
+.process-panel { margin: 0 0 18px; padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); background: var(--surface-2); }
+.change-set-note { display: grid; gap: 4px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 11.5px; }
+.solution-editor { grid-column: 2 / -1; display: grid; gap: 8px; margin-top: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.solution-editor label { color: var(--ink-2); font-size: 11.5px; font-weight: 650; }
+.solution-editor textarea { min-height: 74px; resize: vertical; font-size: 12.5px; }
+.manual-solution-note { grid-column: 2 / -1; display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border: 1px solid #bfe6d1; border-radius: 10px; background: var(--success-soft); color: #145c37; font-size: 11.5px; white-space: pre-wrap; }
+.manual-solution-note strong { flex: none; }
+.finding-row [data-action="show-before-after"] { border-color: #c8d2ff; color: var(--accent-dark); background: var(--accent-soft); }
+
+.done-card { max-width: 760px; margin: 28px auto 12px; padding: 38px 34px 30px; text-align: center; border: 1px solid #bfe6d1; border-radius: var(--radius-xl); background: radial-gradient(420px 180px at 50% 0%, rgba(6, 118, 71, .10), transparent 70%), var(--surface); box-shadow: var(--shadow-md); }
+.done-mark { width: 58px; height: 58px; margin: 0 auto 14px; display: grid; place-items: center; border-radius: 50%; background: var(--success-soft); color: var(--success); }
+.done-mark svg { width: 28px; height: 28px; }
+.done-card h2 { margin: 7px 0 9px; font-size: 27px; letter-spacing: -.03em; }
+.done-card > p { max-width: 58ch; margin: 0 auto; color: var(--muted); font-size: 12.5px; }
+.done-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 22px 0; }
+.done-stats > div { padding: 12px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.done-stats strong { display: block; font: 700 20px/1 var(--font-display); color: var(--ink); }
+.done-stats span { display: block; margin-top: 4px; color: var(--muted); font-size: 10.5px; }
+.done-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.done-hint { margin-top: 16px !important; }
+
+/* ---------- DAXA floating bubble ---------- */
+.daxa-dock { position: fixed; right: 20px; bottom: 20px; z-index: 120; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.daxa-dock[hidden], .daxa-panel[hidden] { display: none !important; }
+.daxa-bubble { display: inline-flex; align-items: center; gap: 9px; min-height: 50px; padding: 7px 15px 7px 8px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; background: #14171c; color: #fff; font: 700 12.5px/1 var(--font-sans); box-shadow: 0 16px 38px -10px rgba(10, 14, 24, .55), 0 3px 10px rgba(10, 14, 24, .2); cursor: pointer; }
+.daxa-bubble:hover { transform: translateY(-1px); background: #1d222b; }
+.daxa-bubble:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.daxa-bubble-avatar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #fff; }
+.daxa-bubble-avatar img { width: 24px; height: 24px; object-fit: contain; }
+.daxa-bubble-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, .2); }
+.daxa-panel { width: min(430px, calc(100vw - 24px)); height: min(690px, calc(100vh - 110px)); min-height: 420px; overflow: hidden; border-radius: 18px; box-shadow: 0 26px 70px -18px rgba(18, 22, 34, .48), 0 4px 16px rgba(18, 22, 34, .16); background: var(--surface); }
+.daxa-mount { width: 100%; height: 100%; min-height: 0; display: flex; }
+.daxa-panel wcga-agent-chat { display: flex; flex: 1; width: 100%; height: 100%; min-height: 0; }
+.daxa-panel .wcga-bot { flex: 1; height: 100%; min-height: 0; border-radius: 18px; }
+.daxa-panel .wcga-bot-head { padding: 12px 14px; gap: 9px; }
+.daxa-panel .wcga-bot-name { font-size: 19px; }
+.daxa-panel .wcga-bot-body { flex: 1; height: auto; min-height: 0; }
+.daxa-panel .wcga-bot-tabs { padding: 0 10px; }
+.daxa-panel .wcga-chat-viewport { padding: 14px 14px 8px; }
+.daxa-panel .wcga-chat-footer { padding: 9px 12px 12px; }
+.daxa-panel .wcga-panel-scroll { padding: 14px; }
+.daxa-panel .wcga-panel-heading { padding: 0 0 12px; }
+
+@media (max-width: 820px) {
+  .workflow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .done-stats { grid-template-columns: 1fr; }
+  .done-card { padding: 28px 20px 24px; }
+  .finding-row { grid-template-columns: 28px minmax(0, 1fr); }
+  .finding-actions { grid-column: 2; flex-wrap: wrap; }
+  .manual-solution-note, .solution-editor { grid-column: 2; }
+  .daxa-dock { right: 12px; bottom: 12px; }
+  .daxa-panel { width: calc(100vw - 24px); height: min(640px, calc(100vh - 90px)); }
+}
+@media (max-width: 560px) {
+  .workflow-steps { grid-template-columns: 1fr; }
+}

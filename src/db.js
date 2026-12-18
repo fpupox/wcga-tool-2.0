@@ -123,6 +123,25 @@ CREATE TABLE IF NOT EXISTS audit_events (
   message TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_audit ON audit_events(audit_id, time);
+
+CREATE TABLE IF NOT EXISTS finding_solutions (
+  audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+  user_id TEXT,
+  solution TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'solved',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (audit_id, finding_id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_outcomes (
+  audit_id TEXT PRIMARY KEY REFERENCES audits(id) ON DELETE CASCADE,
+  user_id TEXT,
+  solved_at INTEGER,
+  note TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
 `);
 
 // Additive migrations for databases created before project names were introduced.
@@ -274,6 +293,51 @@ export function saveManualCheck(auditId, criterionId, status, note) {
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(audit_id, criterion_id) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at`)
     .run(auditId, criterionId, status, note || '', now());
+}
+
+export function getFindingSolutions(auditId) {
+  const rows = db.prepare('SELECT * FROM finding_solutions WHERE audit_id = ?').all(auditId);
+  return new Map(rows.map((row) => [row.finding_id, row]));
+}
+
+export function saveFindingSolution({ auditId, findingId, userId = null, solution = '', status = 'solved' }) {
+  const t = now();
+  db.prepare(`INSERT INTO finding_solutions
+    (audit_id, finding_id, user_id, solution, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(audit_id, finding_id) DO UPDATE SET
+      user_id = excluded.user_id,
+      solution = excluded.solution,
+      status = excluded.status,
+      updated_at = excluded.updated_at`)
+    .run(auditId, findingId, userId, String(solution || '').slice(0, 8000), status === 'dismissed' ? 'dismissed' : 'solved', t, t);
+  return db.prepare('SELECT * FROM finding_solutions WHERE audit_id = ? AND finding_id = ?').get(auditId, findingId);
+}
+
+export function deleteFindingSolution(auditId, findingId) {
+  db.prepare('DELETE FROM finding_solutions WHERE audit_id = ? AND finding_id = ?').run(auditId, findingId);
+}
+
+export function getAuditOutcome(auditId) {
+  const row = db.prepare('SELECT * FROM audit_outcomes WHERE audit_id = ?').get(auditId);
+  return row || null;
+}
+
+export function markAuditSolved({ auditId, userId = null, note = '' }) {
+  const t = now();
+  db.prepare(`INSERT INTO audit_outcomes (audit_id, user_id, solved_at, note, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(audit_id) DO UPDATE SET
+      user_id = excluded.user_id,
+      solved_at = COALESCE(audit_outcomes.solved_at, excluded.solved_at),
+      note = excluded.note,
+      updated_at = excluded.updated_at`)
+    .run(auditId, userId, t, String(note || '').slice(0, 4000), t);
+  return getAuditOutcome(auditId);
+}
+
+export function clearAuditOutcome(auditId) {
+  db.prepare('DELETE FROM audit_outcomes WHERE audit_id = ?').run(auditId);
 }
 
 export function getSetting(key, fallback = null) {

@@ -450,6 +450,11 @@ function ChangesPanel({ workspace, busy, onRollback, onFixAll }) {
               </div>
               <details className="wcga-change-details">
                 <summary>See what changed</summary>
+                {change.changeSet ? (
+                  <div className="wcga-project-note">
+                    Local review copy: <span>{change.changeSet.folder}</span> · reviewed/ = before · updated/ = after
+                  </div>
+                ) : null}
                 {change.files.length ? <div className="wcga-change-files">{change.files.map((file) => <code key={file}>{file}</code>)}</div> : null}
                 {change.targets.length ? (
                   <div className="wcga-change-targets">
