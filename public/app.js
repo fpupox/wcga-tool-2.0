@@ -1035,6 +1035,20 @@ function stopAgentPolling() {
   state.agentPoll = null;
 }
 
+function focusLoginField() {
+  if (state.route.name !== 'login' || state.session) return;
+  const auth = state.auth || {};
+  const step = Number(auth.step) === 2 ? 2 : 1;
+  const targetId = step === 2
+    ? 'auth-password'
+    : (auth.mode === 'signup' ? 'auth-name' : 'auth-email');
+  const field = document.getElementById(targetId);
+  if (field && !field.disabled) {
+    field.focus({ preventScroll: true });
+    field.select?.();
+  }
+}
+
 function render() {
   const route = state.route;
   const publicRoute = ['landing', 'login'].includes(route.name);
@@ -1087,6 +1101,11 @@ function render() {
   if (state.drawer) renderDrawer();
   if (state.projectEdit) renderProjectEditor();
   syncDaxaDock();
+  if (route.name === 'login' && !state.session) {
+    setTimeout(() => {
+      if (state.route.name === 'login' && !state.session) focusLoginField();
+    }, 50);
+  }
 }
 
 function syncDaxaDock() {
@@ -1406,13 +1425,13 @@ function renderLogin() {
   const modeLabel = mode === 'signup' ? 'Create account' : 'Sign in';
   const secondStepLabel = method === 'email' ? 'Password' : 'Verify';
   const fields = step === 1
-    ? `${mode === 'signup' ? `<div class="field"><label for="auth-name">Your name</label><input class="input" id="auth-name" name="name" data-auth-field autocomplete="name" placeholder="Accessibility reviewer" value="${esc(draft.name)}" required></div>` : ''}
+    ? `${mode === 'signup' ? `<div class="field"><label for="auth-name">Your name</label><input class="input" id="auth-name" name="name" data-auth-field autocomplete="name" placeholder="Accessibility reviewer" value="${esc(draft.name)}" required autofocus></div>` : ''}
        ${method === 'email'
-    ? `<div class="field"><label for="auth-email">Email address</label><input class="input" id="auth-email" name="email" type="email" data-auth-field autocomplete="email" placeholder="you@example.com" value="${esc(draft.email)}" required></div>`
-    : `<div class="field"><label for="auth-phone">Phone number</label><input class="input" id="auth-phone" name="phone" type="tel" data-auth-field autocomplete="tel" inputmode="tel" placeholder="+1 555 010 2030" value="${esc(draft.phone)}" required></div>`}`
+    ? `<div class="field"><label for="auth-email">Email address</label><input class="input" id="auth-email" name="email" type="email" data-auth-field autocomplete="email" placeholder="you@example.com" value="${esc(draft.email)}" required ${mode === 'signup' ? '' : 'autofocus'}></div>`
+    : `<div class="field"><label for="auth-phone">Phone number</label><input class="input" id="auth-phone" name="phone" type="tel" data-auth-field autocomplete="tel" inputmode="tel" placeholder="+1 555 010 2030" value="${esc(draft.phone)}" required autofocus></div>`}`
     : method === 'email'
       ? `<input type="hidden" name="username" autocomplete="username" value="${esc(draft.email)}">
-         <div class="field"><label for="auth-password">${mode === 'signup' ? 'Create a password' : 'Password'}</label><input class="input" id="auth-password" name="password" type="password" data-auth-field autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" minlength="8" required></div>`
+         <div class="field"><label for="auth-password">${mode === 'signup' ? 'Create a password' : 'Password'}</label><input class="input" id="auth-password" name="password" type="password" data-auth-field autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" minlength="8" required autofocus></div>`
       : `<div class="field"><label for="auth-code">Verification code</label><input class="input mono" id="auth-code" name="code" type="text" data-auth-field autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" value="${esc(draft.code)}" required></div>
          <div class="auth-code-note"><strong>Mock code: 123456</strong><span>No SMS is sent in this local preview.</span></div>`;
   return `<div class="public-page login-page">
