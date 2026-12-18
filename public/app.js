@@ -2091,9 +2091,8 @@ function renderFindingsTab(detail) {
       <button class="btn small accent" type="button" data-action="apply-all" ${state.busy || !findings.length || !fixesReady || !hasSource ? 'disabled' : ''} title="${hasSource ? (fixesReady ? 'Draft fixes for every finding in one change set' : 'Wait for the audit scan to finish') : 'Upload source to patch code'}">Global fix ${icon('spark')}</button>
     </div>
     <div class="findings-select-bar">
-      <button class="btn small" type="button" data-action="select-all-findings">Select all</button>
-      <button class="btn small" type="button" data-action="unselect-all-findings" ${selectedCount ? '' : 'disabled'}>Unselect all</button>
-      <span class="muted tiny">Selects the findings currently shown by the filters.</span>
+      <button class="btn small" type="button" id="findings-select-toggle" data-action="toggle-select-all-findings">Select all</button>
+      <span class="muted tiny" id="findings-select-hint">Selects the findings currently shown by the filters.</span>
     </div>
     <div id="bulkbar" class="bulkbar" ${selectedCount ? '' : 'hidden'}>
       <span class="count" id="bulk-count">${plural(selectedCount, 'finding')} selected</span>
@@ -2733,6 +2732,25 @@ function applyFindingFilters() {
   document.querySelectorAll('[data-visible-count]').forEach((el) => { el.textContent = String(visible); });
   const empty = document.getElementById('finding-filter-empty');
   if (empty) empty.hidden = visible > 0;
+  updateSelectionControls();
+}
+
+function updateSelectionControls() {
+  const rows = [...document.querySelectorAll('.finding-row:not(.hidden)')];
+  const visibleSelected = rows.filter((row) => row.querySelector('[data-finding-check]')?.checked).length;
+  const allVisibleSelected = rows.length > 0 && visibleSelected === rows.length;
+  const toggle = document.getElementById('findings-select-toggle');
+  if (toggle) {
+    toggle.textContent = allVisibleSelected ? 'Unselect all' : 'Select all';
+    toggle.disabled = rows.length === 0;
+    toggle.setAttribute('aria-pressed', String(allVisibleSelected));
+  }
+  const hint = document.getElementById('findings-select-hint');
+  if (hint && rows.length) {
+    hint.textContent = allVisibleSelected
+      ? `All ${rows.length} visible finding${rows.length === 1 ? '' : 's'} selected. Click Unselect all to clear.`
+      : `Selects the findings currently shown by the filters (${rows.length}).`;
+  }
 }
 
 function updateBulkbar() {
@@ -2745,6 +2763,7 @@ function updateBulkbar() {
   document.querySelectorAll('[data-action="unselect-all-findings"]').forEach((button) => {
     button.disabled = count === 0;
   });
+  updateSelectionControls();
 }
 
 function updateManualProgressDom() {
@@ -4980,6 +4999,23 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'apply-all') {
     await applyAllFixes(actionEl);
+    return;
+  }
+  if (action === 'toggle-select-all-findings') {
+    const rows = [...document.querySelectorAll('.finding-row:not(.hidden)')];
+    const allSelected = rows.length > 0 && rows.every((row) => row.querySelector('[data-finding-check]')?.checked);
+    if (allSelected) {
+      state.selected.clear();
+      document.querySelectorAll('[data-finding-check]').forEach((checkbox) => { checkbox.checked = false; });
+    } else {
+      rows.forEach((row) => {
+        const checkbox = row.querySelector('[data-finding-check]');
+        if (!checkbox) return;
+        checkbox.checked = true;
+        state.selected.add(checkbox.value);
+      });
+    }
+    updateBulkbar();
     return;
   }
   if (action === 'select-all-findings') {
