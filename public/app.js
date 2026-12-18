@@ -4046,7 +4046,8 @@ async function applyAllFixes(button = null) {
     const fallback = llmFallbackWarning(drafted);
     if (result.applied) {
       const files = result.applied.files?.length || 0;
-      const base = `Applied ${plural(result.applied.applied || 0, 'patch', 'patches')} across ${plural(files, 'file')}.${result.verificationAuditId ? ' A verification scan is running.' : ''}`;
+      const assessments = result.applied.assessmentsApplied || result.assessmentsApplied || 0;
+      const base = `Applied ${plural(result.applied.applied || 0, 'patch', 'patches')} across ${plural(files, 'file')}${assessments ? ` and saved DAXA assessments for ${plural(assessments, 'finding')}` : ''}.${result.verificationAuditId ? ' A verification scan is running.' : ''}`;
       if (fallback) {
         toast(`${base} The API model was unavailable, so the local engine drafted these patches: ${llmFallbackReason(fallback)}.`, 'error', 11000);
       } else {
@@ -4060,6 +4061,9 @@ async function applyAllFixes(button = null) {
     } else if (fallback) {
       toast(llmFallbackToast(fallback, { patches: drafted?.patches?.length || 0 }), 'error', 11000);
       await refreshWorkflowView(auditId, { showProcess: true });
+    } else if (result.assessmentsApplied) {
+      toast(`Global fix saved DAXA assessment solutions for ${plural(result.assessmentsApplied, 'finding')} and marked them solved with commit history.`, 'success', 11000);
+      await refreshWorkflowView(auditId, { showProcess: false });
     } else if (result.guidanceOnly || !hasSource) {
       toast('Global fix prepared guidance and replacement examples for all findings in Show process. No remote page was edited because this audit has no linked source file.', 'info', 12000);
       await refreshWorkflowView(auditId, { showProcess: true });
@@ -4784,7 +4788,7 @@ function renderProjectDataModal() {
         <div class="project-data-path"><span>Project folder</span><code>${esc(project.folder)}</code><button class="btn small ghost" type="button" data-action="copy-project-path" data-path="${esc(project.folder)}">Copy path</button></div>
         ${project.sourceFolder ? `<div class="project-data-path"><span>Source folder</span><code>${esc(project.sourceFolder)}</code><button class="btn small ghost" type="button" data-action="copy-project-path" data-path="${esc(project.sourceFolder)}">Copy path</button></div>` : ''}
         ${project.pageFiles?.auditedExists ? `<div class="project-data-path"><span>Audited page</span><code>${esc(project.pageFiles.auditedPath)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.audited)}" target="_blank" rel="noopener">Open</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.audited)}" download>Download</a></div>` : ''}
-        ${project.pageFiles?.outputExists ? `<div class="project-data-path"><span>Solutions output</span><code>${esc(project.pageFiles.outputPath)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" target="_blank" rel="noopener">Open</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" download>Download</a></div>` : ''}
+        ${project.pageFiles?.outputExists ? `<div class="project-data-path"><span>Solutions output</span><code>${esc(project.pageFiles.outputPath)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" target="_blank" rel="noopener">Open</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.output)}" download>Download</a></div>` : project.pageFiles?.manifestExists ? `<div class="project-data-path"><span>Solutions output</span><code>${esc(project.pageFiles.solutionsDir)}</code><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.manifest)}" download>Manifest</a><a class="btn small ghost" href="/api/audits/${esc(auditId)}/project/file?path=${encodeURIComponent(project.pageFiles.history)}" download>History</a></div>` : ''}
         <div class="row">
           <a class="btn accent" href="/api/audits/${esc(auditId)}/project.zip">${icon('download')} Download project ZIP</a>
           ${project.pageFiles?.outputExists ? `<a class="btn accent" href="/api/audits/${esc(auditId)}/output" download>${icon('download')} Download updated HTML</a>` : ''}

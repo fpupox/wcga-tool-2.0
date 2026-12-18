@@ -252,6 +252,9 @@ export function getProjectData(auditId) {
   const outputRel = `output/${audit.id}/index.html`;
   const auditedPath = path.join(project.folder, 'audited', audit.id, 'index.html');
   const outputPath = path.join(project.folder, 'output', audit.id, 'index.html');
+  const manifestPath = path.join(project.folder, 'output', audit.id, 'manifest.json');
+  const historyPath = path.join(project.folder, 'output', audit.id, 'history.json');
+  const solutionsDir = path.join(project.folder, 'output', audit.id, 'solutions');
   return {
     ...project,
     pageFiles: {
@@ -259,10 +262,16 @@ export function getProjectData(auditId) {
       audited: auditedRel,
       output: outputRel,
       manifest: `output/${audit.id}/manifest.json`,
+      history: `output/${audit.id}/history.json`,
       auditedPath,
       outputPath,
+      manifestPath,
+      historyPath,
+      solutionsDir,
       auditedExists: fs.existsSync(auditedPath),
       outputExists: fs.existsSync(outputPath),
+      manifestExists: fs.existsSync(manifestPath),
+      historyExists: fs.existsSync(historyPath),
     },
   };
 }
@@ -396,12 +405,11 @@ export function syncProjectOutputFile(auditId) {
   if (!audit) return null;
   if (audit.verificationOf || audit.verification_of) return null;
   const entry = entryFileFor(audit);
-  if (!entry) return null;
   const project = syncProjectForAudit(auditId);
   const outputDir = path.join(project.folder, 'output', audit.id);
   fs.mkdirSync(outputDir, { recursive: true });
   const outputFile = path.join(outputDir, 'index.html');
-  fs.copyFileSync(entry, outputFile);
+  if (entry) fs.copyFileSync(entry, outputFile);
   const solutionsDir = path.join(outputDir, 'solutions');
   fs.mkdirSync(solutionsDir, { recursive: true });
   const solutionFiles = [];
@@ -442,14 +450,16 @@ export function syncProjectOutputFile(auditId) {
     sourceType: audit.source_type,
     source: audit.source,
     generatedAt: new Date().toISOString(),
-    outputFile: 'index.html',
+    outputFile: entry ? 'index.html' : null,
     auditedSnapshot: `../../audited/${audit.id}/index.html`,
     manualSolutions: solutions,
     solutionFiles,
     solutionHistory: history,
     outcome: outcome ? { solvedAt: outcome.solved_at, note: outcome.note || '' } : null,
     changes: proposals,
-    note: 'index.html is the repository-ready page with approved source solutions applied. Manual solutions, code snippets and their commit-style history are stored beside it in solutions/ and this manifest.',
+    note: entry
+      ? 'index.html is the repository-ready page with approved source solutions applied. Manual solutions, code snippets and their commit-style history are stored beside it in solutions/ and this manifest.'
+      : 'The original page could not be archived automatically because the site blocked access. DAXA assessments and manual solutions are still stored in solutions/ and history.json; upload/re-audit the HTML to create index.html.',
   }, null, 2), 'utf8');
   fs.writeFileSync(path.join(outputDir, 'history.json'), JSON.stringify({
     auditId: audit.id,
@@ -457,9 +467,11 @@ export function syncProjectOutputFile(auditId) {
     commits: history,
   }, null, 2), 'utf8');
   return {
-    output: `output/${audit.id}/index.html`,
+    output: entry ? `output/${audit.id}/index.html` : null,
     manifest: `output/${audit.id}/manifest.json`,
-    outputPath: outputFile,
+    history: `output/${audit.id}/history.json`,
+    outputPath: entry ? outputFile : null,
+    solutionsDir: solutionsDir,
     folder: project.folder,
   };
 }

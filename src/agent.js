@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  appendEvent, clearAuditOutcome, createAuditRecord, createProposal, deleteProposal, getAudit, getFindings,
-  getPages, getProposal, getProposals, getSetting, listAudits, setSetting, updateProposal,
+  appendEvent, appendFindingSolutionHistory, clearAuditOutcome, createAuditRecord, createProposal, deleteProposal,
+  getAudit, getFindingSolutions, getFindings, getPages, getProposal, getProposals, getSetting, listAudits,
+  saveFindingSolution, setSetting, updateProposal,
 } from './db.js';
 import { BACKUP_DIR } from './config.js';
 import { startAudit } from './audit.js';
@@ -11,7 +12,7 @@ import { applyPatches, buildLocalProposal, collectSourceFiles } from './fix-engi
 import { getRecipe } from './recipes.js';
 import { searchAda } from './ada-standards.js';
 import { buildSkillPrompt, listAgentSkills, normalizeSkillIds } from './agent-skills.js';
-import { createChangeSetSnapshot, getProjectData, projectKeyForAudit, rootAuditFor } from './project-store.js';
+import { createChangeSetSnapshot, getProjectData, projectKeyForAudit, rootAuditFor, syncProjectOutputFile } from './project-store.js';
 import { isFreeOpenRouterModel, isOpenRouterUrl, requestChatCompletion } from './llm-http.js';
 import { buildSourceContext } from './source-excerpts.js';
 import { isPathInside, truncate, uid } from './util.js';
@@ -587,6 +588,12 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
   if (!audit.source_root) throw new Error('Link a local source folder before applying fixes.');
 
   const result = applyPatches(audit.source_root, proposal.patches, proposal.id);
+  const patchedFindingIds = new Set();
+  for (const patch of proposal.patches) {
+    if (patch.findingId) patchedFindingIds.add(patch.findingId);
+    for (const findingId of patch.coversFindingIds || []) patchedFindingIds.add(findingId);
+  }
+  const assessmentsApplied = applyProposalAssessments(proposal, { excludeFindingIds: patchedFindingIds });
   let changeSet = null;
   let snapshotError = null;
   try {
@@ -607,6 +614,7 @@ export async function applyProposal(proposalId, { acknowledgeReview = false } = 
     scope: 'project',
     changeSet,
     snapshotError,
+    assessmentsApplied,
     review: {
       required: review.required,
       acknowledged: review.required ? acknowledgeReview : false,
@@ -973,6 +981,61 @@ export function getAgentWorkspace(auditId) {
  * touched file are backed up before a single write, so the whole step can be
  * rolled back from the Changes timeline.
  */
+/**
+ * Save DAXA's assessment/guidance as a solved manual solution for every finding
+ * in a proposal that does not have a source patch. This lets Global fix finish
+ * all findings with a reviewable DAXA commit even on URL audits with no source.
+ */
+function applyProposalAssessments(proposal, { excludeFindingIds = null } = {}) {
+  const audit = getAudit(proposal.audit_id);
+  if (!audit) return 0;
+  const existing = getFindingSolutions(audit.id);
+  const snippetsByFinding = new Map();
+  for (const snippet of proposal.snippets || []) {
+    if (!snippet?.findingId) continue;
+    if (!snippetsByFinding.has(snippet.findingId)) snippetsByFinding.set(snippet.findingId, []);
+    snippetsByFinding.get(snippet.findingId).push(snippet);
+  }
+  const findingIds = [...new Set([
+    ...(proposal.targets || []).map((target) => target.findingId),
+    ...(proposal.snippets || []).map((snippet) => snippet.findingId),
+  ].filter(Boolean))];
+  let applied = 0;
+  for (const findingId of findingIds) {
+    if (excludeFindingIds?.has(findingId)) continue;
+    if (existing.get(findingId)?.status === 'solved') continue;
+    const snippets = snippetsByFinding.get(findingId) || [];
+    let solution = snippets.map((snippet) => {
+      const parts = [
+        snippet.title ? `DAXA assessment: ${snippet.title}` : 'DAXA assessment',
+        snippet.summary || '',
+        snippet.code ? `Suggested code / replacement:\n${snippet.code}` : '',
+        snippet.warning ? `Check: ${snippet.warning}` : '',
+      ].filter(Boolean);
+      return parts.join('\n');
+    }).join('\n\n').trim();
+    if (!solution) {
+      const finding = getFindings(audit.id).find((item) => item.id === findingId);
+      const recipe = finding ? getRecipe(finding.rule_id, finding) : null;
+      solution = recipe
+        ? [recipe.title || 'DAXA assessment', recipe.summary || '', recipe.code || '', recipe.warning ? `Check: ${recipe.warning}` : ''].filter(Boolean).join('\n')
+        : 'DAXA assessment recorded; review the finding evidence and apply the recommended remediation.';
+    }
+    solution = solution.slice(0, 8000);
+    saveFindingSolution({ auditId: audit.id, findingId, userId: null, solution, status: 'solved' });
+    appendFindingSolutionHistory({
+      auditId: audit.id, findingId, userId: null, solution, status: 'solved', action: 'daxa-assessment',
+    });
+    existing.set(findingId, { finding_id: findingId, status: 'solved', solution });
+    applied += 1;
+  }
+  if (applied) {
+    try { syncProjectOutputFile(audit.id); } catch { /* output manifest refresh is best-effort */ }
+    appendEvent(audit.id, `Global fix saved DAXA assessment solutions for ${applied} finding(s).`, 'info');
+  }
+  return applied;
+}
+
 export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}) {
   const audit = getAudit(auditId);
   if (!audit) throw new Error('Audit not found.');
@@ -989,14 +1052,23 @@ export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}
   });
   if (!proposal.patches?.length) {
     const guidanceOnly = !audit.source_root;
+    const assessmentsApplied = applyProposalAssessments(proposal);
+    if (assessmentsApplied) updateProposal(proposal.id, { status: 'accepted' });
     appendEvent(
       auditId,
       guidanceOnly
-        ? `Global fix prepared step-by-step guidance for ${findings.length} finding(s) because this URL audit has no linked source file.`
-        : 'Fix-all found no safe source patch; guidance was prepared for human review.',
-      guidanceOnly ? 'info' : 'warn',
+        ? `Global fix prepared DAXA assessments and solved ${assessmentsApplied} of ${findings.length} finding(s) because this URL audit has no linked source file.`
+        : `Fix-all found no source patch; DAXA assessment solutions were saved for ${assessmentsApplied} finding(s).`,
+      'info',
     );
-    return { proposal, applied: null, verificationAuditId: null, drafted: proposal, guidanceOnly };
+    return {
+      proposal: getProposal(proposal.id),
+      applied: null,
+      verificationAuditId: null,
+      drafted: proposal,
+      guidanceOnly,
+      assessmentsApplied,
+    };
   }
   const review = proposalReview(proposal);
   if (review.required) {
@@ -1012,7 +1084,7 @@ export async function applyAllFixes({ auditId, skillIds = [], mode = null } = {}
   }
   appendEvent(auditId, `Fix-all drafted ${proposal.patches.length} patch(es) across ${new Set(proposal.patches.map((patch) => patch.file)).size} file(s).`, 'info');
   const result = await applyProposal(proposal.id);
-  return { ...result, drafted: proposal };
+  return { ...result, drafted: proposal, assessmentsApplied: result.applied?.assessmentsApplied ?? result.assessmentsApplied ?? 0 };
 }
 
 /**
